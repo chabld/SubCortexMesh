@@ -786,7 +786,7 @@ def print_stats_atlas(subdir, mesh, base, metric, template, toolboxdata):
 # - n_slices is the number of planes cut through the mesh in order to create the curve crossing through their centroids (the higher the more detailed the curve)
 # - n_points is the number of actual connecting points subdividing dot-to-dot segments across the curve (the lower the smoother)
  
-def extract_medial_curve(mesh, base, n_slices=100, n_points=25):
+def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True):
     #make array of vertices 3D coordinates
     points = np.array([mesh.GetPoint(i) for i in range(mesh.GetNumberOfPoints())])
     
@@ -801,12 +801,17 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25):
     min_val, max_val = projected.min(), projected.max() #ends are the farthest vertices on both sides of that axis
     
     #for more vertical structure, the ends are more straight forward ("inferior"-"superior" ends)
-    if ("cerebellum" in base) or ("brain-stem" in base):
-        superior_point = points[np.argmin(points[:,1])]  #idx with lowest Y
-        inferior_point = points[np.argmax(points[:,1])]  #idx with highest Y
+    #also using this directionality for amygdala as too ambiguous (risk of medial curve being horizontal instead of vertical)
+    if ("cerebellum" in base) or ("brain-stem" in base) or ("amygdala" in base):
+        #We pick the idx closest to the average 2% lowest Y and 2% highest Y of the vertices
+        #This prevents a non representative sharp vertex from becoming the target
+        order = np.argsort(points[:, 1])
+        k = max(5, int(0.02 * len(points))) # ~2% of vertices at each end
+        superior_point = points[order[:k]].mean(axis=0)
+        inferior_point = points[order[-k:]].mean(axis=0)
         # axis vector from superior to inferior
         directions = inferior_point - superior_point
-        directions = directions / np.linalg.norm(directions)  # normalize
+        directions /= np.linalg.norm(directions) #normalize
         # project points along this axis
         projected = points @ directions
         min_val, max_val = projected.min(), projected.max()
@@ -816,7 +821,7 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25):
     
     #CENTROIDS DEFINITION
     #get centroid of each slice (through which the medial curve will be drawn)
-    centroids = []
+    centroids, radii = [], []
     for position in slice_positions:
         plane = vtk.vtkPlane() #makes artificial plane
         #use directional axis so vtk knows how is the slice angled
@@ -830,9 +835,12 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25):
         #only get centroid if the slice actually cuts any 3D space (otherwise, 0 vertex)
         if slice_poly.GetNumberOfPoints() > 0:
             pts = np.array([slice_poly.GetPoint(i) for i in range(slice_poly.GetNumberOfPoints())])
-            centroids.append(pts.mean(axis=0))
+            centroid = pts.mean(axis=0)
+            centroids.append(centroid) 
+            radii.append(np.linalg.norm(pts - centroid, axis=1).max()) #record how wide this slice is
         
     #FLATTENING OF AXIS ENDS
+    #does not apply for cerebellum, see above chunk
     #because the ends are usually differently shaped (not clear cut cylinder), 
     #the slicing tends to go sideways at the ends of the curve, so we stop "drawing" after 80% of the 
     #curve is complete, the last 10% will be assumed to be going straight along the same "core" direction. 
@@ -853,13 +861,53 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25):
             box.IntersectWithLine(start_pt, next_pt, points, None) #check if line intersects with box
             if points.GetNumberOfPoints() > 0: #vertices at that point, if there are some then you've reached the mesh 
                 return np.array(points.GetPoint(0)) #return intersection's coordinate
-                
+        
+        warnings.warn("The end of the surface was not found when drawing the medial curve. An arbitrary ending (50 mm) will be chosen")
         return start_pt + direction * max_dist #if it never gets found, will define end as max_dist from start
         
     #define the two end directions 
     ext_start = extender(core[0], -directions)
-    ext_end = extender(core[-1], directions)
-    extended_core = [ext_start] + core + [ext_end]
+    
+    #end location": specially refined for cerebellum
+    if "cerebellum" in base:
+        #stop the core at the widest slice in the middle of the structure, then bend down
+        #to the surface directly below it, so the lower rim cannot drag the curve forward
+        lo, hi = int(len(centroids) * 0.4), int(len(centroids) * 0.6) #40-60% of the curve, half way of the cerebellum being where the widest slices sit
+        widest = lo + int(np.argmax(radii[lo:hi]))
+        core = centroids[int(len(centroids) * 0.1):widest + 1]
+        #makes sure it crosses through for the cavity inner surfaces to the true outer end destination
+        start_pt=core[-1]
+        max_dist=200
+        #sets outermost surface point along a long line from start_pt
+        hits = vtk.vtkPoints()
+        box.IntersectWithLine(start_pt, start_pt + directions * max_dist, hits, None)
+        pts = np.array([hits.GetPoint(i) for i in range(hits.GetNumberOfPoints())])
+        ext_end=pts[np.argmax((pts - start_pt) @ directions)]
+        if hits.GetNumberOfPoints() > 0:
+            pts = np.array([hits.GetPoint(i) for i in range(hits.GetNumberOfPoints())])
+            ext_end = pts[np.argmax((pts - start_pt) @ directions)]
+        else: #line missed the mesh: fall back to the old behaviour
+            ext_end = extender(core[-1], directions)
+    
+        tail = curved_tail(core[-1], core[-1] - core[-4], ext_end)
+        extended_core = [ext_start] + core + tail + [ext_end]
+    else:
+        nslice = 5 
+        #the extensions continue in the curve's own direction at each tip, so they join without an angle
+        def end_direction(tip, inner, axis, max_angle=45):
+            """Direction the curve is heading at its tip (from the inner point toward the tip).
+            Falls back to the axis if it points more than max_angle degrees away from it"""
+            d = tip - inner
+            if np.linalg.norm(d) == 0:
+                return axis
+            
+            d = d / np.linalg.norm(d)
+            return d if np.degrees(np.arccos(np.clip(d @ axis, -1, 1))) <= max_angle else axis
+        
+        #direction comes from the 5th slice before the tip to get a broader direction
+        ext_start = extender(core[0], end_direction(core[0], core[nslice], -directions))
+        ext_end = extender(core[-1], end_direction(core[-1], core[-1 - nslice], directions))
+        extended_core = [ext_start] + core + [ext_end]
     
     #LINE BUILDING
     #builds 3D line (made of centroids)
@@ -882,6 +930,23 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25):
     medial_curve = core_poly
     return medial_curve
 
+#Special script for the cerebellar medial curve, as the bottom end is ambiguous.
+#We add a smoother so we get a line leaving halfway through to a consistent lower end,
+#instead of leaving it completely free to find its centroid (excessive spread across subjects)
+
+def curved_tail(start, heading, target, n=6):
+    """Points leading from `start` to `target` (target itself not included).
+    They begin by continuing along `heading` (the way the curve was already going),
+    then turn gradually toward the target, so there is no sharp drop."""
+    heading = heading / np.linalg.norm(heading)
+    reach = np.linalg.norm(target - start)
+    points = []
+    for s in np.linspace(0, 1, n + 2)[1:-1]:
+        continue_on = start + heading * reach * s     # keep going the same way
+        go_to_target = start + (target - start) * s   # head straight for the target
+        w = s * s * (3 - 2 * s)                       # blend weight: 0 -> 1, eased at both ends
+        points.append((1 - w) * continue_on + w * go_to_target)
+    return points
 ###################################################################
 ###################################################################
 #visualiser to look at the surface with the medial curve crossing through

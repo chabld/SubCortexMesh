@@ -1,11 +1,27 @@
 Updates
 =========
 
-v1.3.1 (TBC)
+v1.4.0 (TBC)
 --------------
+
+NEW FEATURES
+~~~~~~~~~~~~
 - `cohortwide_stats()` is now part of the `scm_all()` pipeline. The argument `cohort_stats_column` in the latter allows users to specify which column of the descriptive stats tables to concatenate across the cohort (default is 'mean'). If the template is 'fsaverage', `scm_all()` will also extract stat tables from the anatomical atlas.
 - `cohortwide_stats()` now allows users to just enter the metric name for the `table` argument (instead of e.g. "thickness_stats". If '_stats' is not found, it will be appended automatically to the string given.
 - `scm_all()` now generates visual report during the parallel jobs themselves instead of after
+- `scm_all()` now has a "qc_check_outliers" boolean argument to let users disable outliers check.
+- For `mesh_metrics`, the overwrite argument is no longer need for native space meshes to be written when a surface_metrics() output was already generated in template space and is only missing the native_space/ optional output. 
+- `visual_qc_report()` Now applies the alignment and scaling that mesh_metrics applies to the subject mesh before projection to its template to make the comparison clearer. 
+- New `clear_scm_tmp()` function allows users to quickly clear SubCortexMesh's generated tmp directory if a process was interrupted without removing the subject's tmp files (those files guarantees no subject overlaps during parallel processes).
+- ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now constrains medial curve of amygdala more robustly (always vertical directions), and of the cerebellum (estimates the the lower end based on the centroid of the broader slices as opposed to only lowest vertex coordinate) as inconsistencies across subjects have been noticed. This also improved cerebellar's subject-to-template curve alignments.
+- ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now smoothes up the ends of the medial curve so they are more consistent with their broader direction, further avoiding superficial "jumps". 
+
+FIXES
+~~~~~
+- For FSL FIRST outputs that include the cerebellar segmentations, `subseg_getvol()` now names the output "{subject-ID}_all_fast_firstseg_wcereb.nii.gz" instead of only "all_fast_firstseg_wcereb.nii.gz" for better standard naming.
+- `scm_all()` no longer fails to generate visual reports for outputs whose subject IDs had irregular names in their original preprocessed directories.
+- `scm_all()` no longer overwrite subject logs when generating visual reports after completing parallel processing stages
+-  `subseg_getvol()` now detects volume segmentations that ended outside the grid after coregistration. VTK would treat cropped segmentations as non-closed shapes (holes in the mesh), creating issues with the medial curve drawing. When detected, the template grid is padded with background values where the crop happens. `vol2surf()` also pads the volume as a safeguard if the previous grid extension was not sufficient. 
 
 v1.3.0
 --------------

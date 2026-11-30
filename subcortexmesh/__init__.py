@@ -19,6 +19,7 @@ from subcortexmesh.stat_tools import (slm_plot)
 from subcortexmesh.stat_tools import (cluster_summary)
 from subcortexmesh.stat_tools import (cohortwide_stats)
 from subcortexmesh.scm_all_tools import (scm_all)
+from subcortexmesh.scm_all_tools import (clear_scm_tmp)
 
 __all__ = [
     "template_data_fetch",
@@ -36,5 +37,6 @@ __all__ = [
     "slm_plot",
     "cluster_summary",
     "cohortwide_stats",
-    "scm_all"
+    "scm_all",
+    "clear_scm_tmp"
 ]
