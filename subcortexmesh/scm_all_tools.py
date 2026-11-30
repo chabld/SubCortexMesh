@@ -291,7 +291,7 @@ def scm_all(
                                     silent=True)
             if not silent:
                 for subid in flag_df.index:
-                    flagged_structures = [c for c in flag_df.columns if flag_df.loc[subid, c] >= 3]
+                    flagged_structures = [c for c in flag_df.columns if flag_df.loc[subid, c] >= qc_outlier_threshold]
                     if not flagged_structures:
                         continue
                     print(f"Outlier detected for {subid}: {flagged_structures}")
