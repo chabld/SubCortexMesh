@@ -15,6 +15,7 @@ NEW FEATURES
 - New `clear_scm_tmp()` function allows users to quickly clear SubCortexMesh's generated tmp directory if a process was interrupted without removing the subject's tmp files (those files guarantees no subject overlaps during parallel processes).
 - ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now constrains medial curve of amygdala more robustly (always vertical directions), and of the cerebellum (estimates the the lower end based on the centroid of the broader slices as opposed to only lowest vertex coordinate) as inconsistencies across subjects have been noticed. This also improved cerebellar's subject-to-template curve alignments.
 - ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now smoothes up the ends of the medial curve so they are more consistent with their broader direction, further avoiding superficial "jumps". 
+- `vol2surf()` now gives more custom option for the dilation and erosion process (can be one or the other, and each kernel value can be tuned)
 
 FIXES
 ~~~~~

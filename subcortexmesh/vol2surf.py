@@ -17,7 +17,10 @@ def vol2surf(
     outputdir: Union[str, Path],
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
                                     'left-pallidum', 'right-pallidum', 'left-putamen', 'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala', 'right-amygdala', 'left-hippocampus','right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', 'brain-stem'],
-    dilate_erode: bool = True,
+    dilate_roi: bool = True,
+    erode_roi: bool = True,
+    dilation_kernel: Sequence[int] = [5,5,5],
+    erosion_kernel: Sequence[int] = [4,4,4],
     smoothing: int = 15,
     plot_volnext2surf: bool = False,
     overwrite: bool = True,
@@ -53,9 +56,16 @@ def vol2surf(
         The name(s) of the region(s)-of-interest to be computed as strings. Default is all
         subcortices across all segmentation templates: 'left-cerebellum-cortex', 'right-cerebellum-cortex', 'left-pallidum', 'right-pallidum', 'left-putamen', 
         'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala',  'right-amygdala', 'left-hippocampus', 'right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', and 'brain-stem'.
-    dilate_erode : bool
-        Uses vtkImageDilateErode3D to slightly erode and dilate the volume before conversion, 
+    dilate_roi : bool
+        Uses vtkImageDilateErode3D to slightly dilate the volume before conversion, 
         which helps unify sparse voxels and produce smooth vertices. Default is True.
+    erode_roi : bool
+        Uses vtkImageDilateErode3D to slightly erode the volume before conversion, 
+        which helps unify sparse voxels and produce smooth vertices. Default is True.
+    dilation_kernel : int, sequence
+        If dilate_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to first dilate the region's volume, before eroding. Default is [5,5,5].
+    erosion_kernel : int, sequence
+        If erode_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to erode the region's volume, after dilating. Default is [4,4,4]. It is slightly smaller than the dilation kernel to guarantee abnormal holes and stray background voxels are gone.
     smoothing: int
         The number of iterations of the smoothing procedure (0 will apply no smoothing). The 
         settings are otherwise those of VTK's SmoothDiscreteMarchingCubes.  Default is 15.
@@ -148,20 +158,44 @@ def vol2surf(
                     #read volume label (binary masks so only ones)
                     roi_label = int(np.max(nib.load(nifti_file).get_fdata()))
                     
-                    #dilate and erode volume to eliminate artefacts
-                    if dilate_erode:
+                    #dilate and/or erode volume to eliminate artefacts (default is both)
+                    if dilate_roi and erode_roi:
                         dilate = vtk.vtkImageDilateErode3D()
                         dilate.SetInputConnection(pad.GetOutputPort())
                         dilate.SetDilateValue(roi_label)   # grow ROI voxels
                         dilate.SetErodeValue(0)            # background
-                        dilate.SetKernelSize(5,5,5)
+                        dilate.SetKernelSize(dilation_kernel[0], 
+                                             dilation_kernel[1], 
+                                             dilation_kernel[2])
                         dilate.Update()
                         #erosion
                         erode = vtk.vtkImageDilateErode3D()
                         erode.SetInputConnection(dilate.GetOutputPort())
                         erode.SetDilateValue(0) 
                         erode.SetErodeValue(roi_label) 
-                        erode.SetKernelSize(4,4,4)
+                        erode.SetKernelSize(erosion_kernel[0], 
+                                            erosion_kernel[1], 
+                                            erosion_kernel[2])
+                        erode.Update()
+                        vol=erode
+                    elif dilate_roi:
+                        dilate = vtk.vtkImageDilateErode3D()
+                        dilate.SetInputConnection(pad.GetOutputPort())
+                        dilate.SetDilateValue(roi_label)   # grow ROI voxels
+                        dilate.SetErodeValue(0)            # background
+                        dilate.SetKernelSize(dilation_kernel[0], 
+                                             dilation_kernel[1], 
+                                             dilation_kernel[2])
+                        dilate.Update()
+                        vol=dilate
+                    elif erode_roi:
+                        erode = vtk.vtkImageDilateErode3D()
+                        erode.SetInputConnection(pad.GetOutputPort())
+                        erode.SetDilateValue(0) 
+                        erode.SetErodeValue(roi_label) 
+                        erode.SetKernelSize(erosion_kernel[0], 
+                                            erosion_kernel[1], 
+                                            erosion_kernel[2])
                         erode.Update()
                         vol=erode
                     else:

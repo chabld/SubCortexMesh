@@ -34,7 +34,10 @@ def scm_all(
     toolboxdata: Optional[Union[str, Path]] = None,
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
                                 'left-pallidum', 'right-pallidum', 'left-putamen', 'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala', 'right-amygdala', 'left-hippocampus','right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', 'brain-stem'],
-    dilate_erode: bool = True,
+    dilate_roi: bool = True,
+    erode_roi: bool = True,
+    dilation_kernel: Sequence[int] = [5,5,5],
+    erosion_kernel: Sequence[int] = [4,4,4],
     shape_smooth: int = 15,
     metric: Union[str, Sequence[str]] = ['thickness', 'curvature', 'surfarea'],
     metric_smooth: tuple[int, int, int] = (0, 5, 5),
@@ -66,7 +69,8 @@ def scm_all(
     - Reporting surface shape outliers (autoqc_outliers() function): saves a "autoqc_outliers.csv" sheet to flag, for each subject and subcortical region, whether they deviate from the cohort mean across five heuristic graphical features (volume, surface area, sphericity, elongation and symmetry).
     - Computing surface-based metrics (mesh_metrics() function): extracts thickness, curvature and surface area metrics from the subcortical surfaces outputted, and projects the metrics in template space.  
     - Merging all surfaces (merge_all() function): creates a new mesh merging all subcortical meshes outputted by mesh_metrics() in their corresponding template, for available metrics separately.
-    - Generating a visual report for every subjects in a figures/ directory, a .html page which allows users to visualise, for each subject and region: the volume to surface conversion, medial curve generation, and metrics projection to their respective template.
+    - Review the whole dataset's surfaces and flag outliers (autoqc_outliers() function): this will look at all shapes generated together and identify regions that are abnormally deviating from the average global values of either of five heuristic features (volume, surface area, sphericity, elongation and symmetry), recorded in a qc/ directory (autoqc_outliers.csv sheet).
+    - Generating a visual report for every subjects in a figures/ directory (visual_qc_report()): reports are a .html page which allow users to visualise - for each subject and region - the volume to surface conversion, medial curve generation, and metrics projection to their respective template. This part is done in a separate second round of parallel processes in order to flag inside the reports the potential outliers detected by autoqc_outliers() after the processing.
     
     For CIFTI data, which only requires metrics and merging stages of the worklow, the cifti_metrics() and merge_all() functions are run. cifti_metrics() extracts CIFTI subcortical grayordinates and projects their values to the fsaverage surface template space. 
     
@@ -98,9 +102,16 @@ def scm_all(
         The name(s) of the region(s)-of-interest to be computed as strings. Default is all
         subcortices across all segmentation templates: 'left-cerebellum-cortex', 'right-cerebellum-cortex', 'left-pallidum', 'right-pallidum', 'left-putamen', 
         'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala',  'right-amygdala', 'left-hippocampus', 'right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', and 'brain-stem'.
-    dilate_erode : bool
-        Uses vtkImageDilateErode3D to slightly erode and dilate the volume before conversion, 
+    dilate_roi : bool
+        Uses vtkImageDilateErode3D to slightly dilate the volume before conversion, 
         which helps unify sparse voxels and produce smooth vertices. Default is True.
+    erode_roi : bool
+        Uses vtkImageDilateErode3D to slightly erode the volume before conversion, 
+        which helps unify sparse voxels and produce smooth vertices. Default is True.
+    dilation_kernel : int, sequence
+        If dilate_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to first dilate the region's volume, before eroding. Default is [5,5,5].
+    erosion_kernel : int, sequence
+        If erode_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to erode the region's volume, after dilating. Default is [4,4,4]. It is slightly smaller than the dilation kernel to guarantee abnormal holes and stray background voxels are gone.
     shape_smooth : int
         The number of iterations of the smoothing procedure (0 will apply no smoothing). The 
         settings are otherwise those of VTK's SmoothDiscreteMarchingCubes.  Default is 15.
@@ -187,7 +198,8 @@ def scm_all(
     if cifti_dscalar is None:
         job = partial(_struct_job, inputdir=inputdir, outputdir=outputdir,
                       template=template, toolboxdata=toolboxdata,
-                      roilabel=roilabel, dilate_erode=dilate_erode,
+                      roilabel=roilabel, dilate_roi=dilate_roi, erode_roi=erode_roi,
+                      dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
                       shape_smooth=shape_smooth, metric=metric,
                       metric_smooth=metric_smooth, native_meshes=native_meshes,
                       overwrite=overwrite, silent=silent)
@@ -359,7 +371,8 @@ def scm_all(
 
 #For structural data (FreeSurfer, FSL)
 def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
-                dilate_erode, shape_smooth, metric, metric_smooth,
+                dilate_roi, erode_roi, dilation_kernel, erosion_kernel, 
+                shape_smooth, metric, metric_smooth,
                 native_meshes, overwrite, silent):
     
     with open(f"{outputdir}/logs/job_{subid}.txt", "w") as f, contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
@@ -376,7 +389,8 @@ def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
             subid=re.search(pattern, subid).group(1) 
             
             vol2surf(inputdir=f"{outputdir}/sub_volumes", outputdir=outputdir,
-                    roilabel=roilabel, dilate_erode=dilate_erode,
+                    roilabel=roilabel, dilate_roi=dilate_roi, erode_roi=erode_roi,
+                    dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
                     smoothing=shape_smooth, overwrite=overwrite,
                     sub_list=subid)
             
