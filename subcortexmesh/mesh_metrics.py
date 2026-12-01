@@ -838,7 +838,12 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
             centroid = pts.mean(axis=0)
             centroids.append(centroid) 
             radii.append(np.linalg.norm(pts - centroid, axis=1).max()) #record how wide this slice is
-        
+    
+    #extra filtering of the medial curve (cerebellum handled later for ROI-specific constraints)
+    from scipy.ndimage import gaussian_filter1d
+    if "cerebellum" not in base:
+        centroids = list(gaussian_filter1d(np.array(centroids), sigma=3, axis=0, mode="nearest"))
+    
     #FLATTENING OF AXIS ENDS
     #does not apply for cerebellum, see above chunk
     #because the ends are usually differently shaped (not clear cut cylinder), 
@@ -846,7 +851,9 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
     #curve is complete, the last 10% will be assumed to be going straight along the same "core" direction. 
     #It's an assumption but it works well for the tested subcortices
     #get "core" 80% of the medial curve
-    core = centroids[int(len(centroids) * 0.1):int(len(centroids) * 0.9)] #removes 10% tails of slices
+    trim = 0.25 if "accumbens" in base else 0.1  #accumbens get 25% of each end as dodgier ends
+    core = centroids[int(len(centroids) * trim):int(len(centroids) * (1 - trim))]
+    
     #Will extend each end (remaining 10% tails) in a straight line until centroids intersect with mesh
     box = vtk.vtkOBBTree() #make a "oriented bounding box" that will be used to detect when line reach boundary
     box.SetDataSet(mesh)
@@ -868,7 +875,7 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
     #define the two end directions 
     ext_start = extender(core[0], -directions)
     
-    #end location": specially refined for cerebellum
+    #end location": specially refined for cerebellum and accumbens as too much spread across participants
     if "cerebellum" in base:
         #stop the core at the widest slice in the middle of the structure, then bend down
         #to the surface directly below it, so the lower rim cannot drag the curve forward
@@ -891,6 +898,10 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
     
         tail = curved_tail(core[-1], core[-1] - core[-4], ext_end)
         extended_core = [ext_start] + core + tail + [ext_end]
+    elif "accumbens" in base:
+        ext_start = extender(core[0], -directions) #straight along the fixed axis (too much zig zagging)
+        ext_end = extender(core[-1], directions)
+        extended_core = [ext_start] + core + [ext_end]
     else:
         nslice = 5 
         #the extensions continue in the curve's own direction at each tip, so they join without an angle
