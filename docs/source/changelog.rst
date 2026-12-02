@@ -10,12 +10,13 @@ NEW FEATURES
 - `cohortwide_stats()` now allows users to just enter the metric name for the `table` argument (instead of e.g. "thickness_stats". If '_stats' is not found, it will be appended automatically to the string given.
 - `scm_all()` now generates visual report during the parallel jobs themselves instead of after
 - `scm_all()` now has a "qc_check_outliers" boolean argument to let users disable outliers check.
+- `scm_all()` now gives the option to choose which pipeline stages to run or not (`pipeline_steps` argument).
 - For `mesh_metrics`, the overwrite argument is no longer need for native space meshes to be written when a surface_metrics() output was already generated in template space and is only missing the native_space/ optional output. 
 - `visual_qc_report()` Now applies the alignment and scaling that mesh_metrics applies to the subject mesh before projection to its template to make the comparison clearer. 
 - New `clear_scm_tmp()` function allows users to quickly clear SubCortexMesh's generated tmp directory if a process was interrupted without removing the subject's tmp files (those files guarantees no subject overlaps during parallel processes).
+- `vol2surf()` now gives more custom option for the dilation and erosion process (can be one or the other, and each kernel value can be tuned)
 - ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now  more robustly directs the medial curve of the amygdalae (always up-down directions), of the accumbens areas (anterior-posterior direction), and of the cerebella (the lower curve end estimated from the centroid of the broader middle slices as opposed to only from the lowest vertex coordinate) as inconsistencies across subjects have been noticed, with high spread of medial curve ends. This also improved cerebellar's subject-to-template curve alignments.
 - ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now smoothes up medial curves with more overall consistent direction, further avoiding superficial "jumps". 
-- `vol2surf()` now gives more custom option for the dilation and erosion process (can be one or the other, and each kernel value can be tuned)
 
 FIXES
 ~~~~~

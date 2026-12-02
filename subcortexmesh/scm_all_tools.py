@@ -1,5 +1,5 @@
 #####################################################################################
-##########Tools to run the full SuBCortexMesh pipeline with parallel jobs############
+##########Tools to run the full SubCortexMesh pipeline with parallel jobs############
 
 from typing import Optional, Union, Sequence
 from pathlib import Path
@@ -32,6 +32,7 @@ def scm_all(
     template: str,
     sub_list: Optional[Sequence[str]] = None,
     toolboxdata: Optional[Union[str, Path]] = None,
+    pipeline_steps: Optional[dict[str, bool]] = None,
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
                                 'left-pallidum', 'right-pallidum', 'left-putamen', 'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala', 'right-amygdala', 'left-hippocampus','right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', 'brain-stem'],
     dilate_roi: bool = True,
@@ -44,8 +45,7 @@ def scm_all(
     native_meshes: bool = True,
     cifti_dscalar: Optional[str] = None, 
     cohort_stats_column: Optional[str] = "mean", 
-    qc_check_outliers: bool = True,
-    qc_n_sd: float = 2, 
+    qc_n_sd: float = 2.5, 
     qc_outliers_table: Optional[Union[str, Path, pd.DataFrame]] = None,
     qc_outlier_threshold: int = 3,
     qc_report_metric_proj: Union[str, Sequence[str]] = None,
@@ -64,13 +64,12 @@ def scm_all(
     
     scm_all() runs the following steps (wrapping key functions, please find their respective documentations for more details):
     
-    - Extracting and coregistering subcortical volumes (subseg_getvol() function): subject segmentations are coregistered to their respective template space (fsaverage/MNI305 for FreeSurfer, MNI152 for FSL), and each subcortical volume extracted separately. 
-    - Converting volumes to surfaces (vol2surf() function): volumes are converted to surface. This includes pre-conversion dilation/erosion of the volume and smoothing of the surface.
-    - Reporting surface shape outliers (autoqc_outliers() function): saves a "autoqc_outliers.csv" sheet to flag, for each subject and subcortical region, whether they deviate from the cohort mean across five heuristic graphical features (volume, surface area, sphericity, elongation and symmetry).
-    - Computing surface-based metrics (mesh_metrics() function): extracts thickness, curvature and surface area metrics from the subcortical surfaces outputted, and projects the metrics in template space.  
-    - Merging all surfaces (merge_all() function): creates a new mesh merging all subcortical meshes outputted by mesh_metrics() in their corresponding template, for available metrics separately.
-    - Review the whole dataset's surfaces and flag outliers (autoqc_outliers() function): this will look at all shapes generated together and identify regions that are abnormally deviating from the average global values of either of five heuristic features (volume, surface area, sphericity, elongation and symmetry), recorded in a qc/ directory (autoqc_outliers.csv sheet).
-    - Generating a visual report for every subjects in a figures/ directory (visual_qc_report()): reports are a .html page which allow users to visualise - for each subject and region - the volume to surface conversion, medial curve generation, and metrics projection to their respective template. This part is done in a separate second round of parallel processes in order to flag inside the reports the potential outliers detected by autoqc_outliers() after the processing.
+    1. Extracting and coregistering subcortical volumes (subseg_getvol() function): subject segmentations are coregistered to their respective template space (fsaverage/MNI305 for FreeSurfer, MNI152 for FSL), and each subcortical volume extracted separately. 
+    2. Converting volumes to surfaces (vol2surf() function): volumes are converted to surface. This includes pre-conversion dilation/erosion of the volume and smoothing of the surface.
+    3. Computing surface-based metrics (mesh_metrics() function): extracts thickness, curvature and surface area metrics from the subcortical surfaces outputted, and projects the metrics in template space.  
+    4. Merging all surfaces (merge_all() function): creates a new mesh merging all subcortical meshes outputted by mesh_metrics() in their corresponding template, for available metrics separately.
+    5. Review the whole dataset's surfaces and flag outliers (autoqc_outliers() function): this will look at all shapes generated together and identify regions that are abnormally deviating from the average global values of either of five heuristic features (volume, surface area, sphericity, elongation and symmetry), recorded in a qc/ directory (autoqc_outliers.csv sheet).
+    6. Generating a visual report for every subjects in a figures/ directory (visual_qc_report()): reports are a .html page which allow users to visualise - for each subject and region - the volume to surface conversion, medial curve generation, and metrics projection to their respective template. This part is done in a separate second round of parallel processes in order to flag inside the reports the potential outliers detected by autoqc_outliers() after the processing.
     
     For CIFTI data, which only requires metrics and merging stages of the worklow, the cifti_metrics() and merge_all() functions are run. cifti_metrics() extracts CIFTI subcortical grayordinates and projects their values to the fsaverage surface template space. 
     
@@ -98,6 +97,8 @@ def scm_all(
         The path of the "subcortexmesh_data" package data directory. The  default path 
         is assumed to be the user's home directory (pathlib's Path.home()). Users will 
         be prompted to download it if not found.
+    pipeline_steps: dict[str, bool], optional
+        Dictionary specifying which processing stages to run among the steps described above. Default is True for all stages. To disable one or a few stage, users only need to set them to False (e.g. `pipeline_steps = {"mesh_metrics": False, "visual_qc_report": False}`) and the rest will be assumed True. "cifti_metrics" is ignored if only a FreeSurfer/FSL FIRST output is given and the same goes for "subseg_getvol" and "vol2surf" if only CIFTI output is given.
     roilabel : str, Sequence
         The name(s) of the region(s)-of-interest to be computed as strings. Default is all
         subcortices across all segmentation templates: 'left-cerebellum-cortex', 'right-cerebellum-cortex', 'left-pallidum', 'right-pallidum', 'left-putamen', 
@@ -132,10 +133,8 @@ def scm_all(
         Only for CIFTI data processing: all non cifti-related arguments will be ignored if not None. The specific pattern of the CIFTI file names (.dscalar.nii). These files names differ with the values and processing pipelines, so a suffix e.g "_den-91k_stat-reho_boldmap.dscalar" specifies reho maps are to be extracted. Also requires one metric name (e.g., "reho") specified in the metric argument. The function will not extract multiple values ('reho', 'alff', 'cbf' etc.) so make sure the pattern contains one. Wildcards ".*" are allowed if someone wants to specify a BIDS pattern (e.g., ".*ses-2.*rest.*_den-91k_stat-reho_boldmap.dscalar" ).
     cohort_stats_column : str, optional
         Column from the individual statistics tables outputted by mesh_metrics() or cifti_metrics() to be merged in the cohort-wide .csv (will be saved in a "stats/" subdirectory): 'mean', 'sd', 'min', 'max', 'range' or 'n_vert'. Default is 'mean'.
-    qc_check_outliers : bool
-        Whether to search for shape outliers in the cohort for every region (using autoqc_outliers()). Default is True.
     qc_n_sd : float
-        The number of standard deviations from the cohort mean to define subjects as outliers, for each graphical feature value. Default is 2. Used by autoqc_outliers().
+        The number of standard deviations from the cohort mean to define subjects as outliers, for each graphical feature value. Default is 2.5. Used by autoqc_outliers().
     qc_outliers_table : str, Path, DataFrame, optional
         The table flagging outliers per subject and region, outputted by autoqc_outliers(): a 
         DataFrame object or the path to the .csv. Outliers will be flagged in the visual
@@ -186,8 +185,19 @@ def scm_all(
     if sub_list==[]:
         raise FileNotFoundError(f"No subject folders identified. Ensure inputdir is the directory that contains sub-ID subfolders.")
     
+    #Define pipeline stages do be run. Detects if user specified one to False
+    default_steps = {"subseg_getvol": True, "vol2surf": True, "mesh_metrics": True,
+    "cifti_metrics": True, "merge_all": True, "autoqc_outliers": True, "visual_qc_report": True}
+    if pipeline_steps is not None:
+        default_steps.update(pipeline_steps)
+
+    pipeline_steps = default_steps
+    inactive_steps = [k for k, v in pipeline_steps.items() if not v]
+    
     if not silent:
-        print(f"Running the entire SubCortexMesh pipeline on {len(sub_list)} subject(s)...")
+        print(f"Running SubCortexMesh's pipeline on {len(sub_list)} subject(s)")
+        if inactive_steps:
+            print(f"Skipping stage(s) via the pipeline_steps argument: {', '.join(inactive_steps)}")
     
     #record duration
     start_time = time.perf_counter()
@@ -202,14 +212,15 @@ def scm_all(
                       dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
                       shape_smooth=shape_smooth, metric=metric,
                       metric_smooth=metric_smooth, native_meshes=native_meshes,
-                      overwrite=overwrite, silent=silent)
+                      overwrite=overwrite, silent=silent, pipeline_steps=pipeline_steps)
     else:
         if not silent:
             print("cifti_dscalar specified. Processing CIFTI data only")
         job = partial(_cifti_job, inputdir=inputdir, outputdir=outputdir,
                       cifti_dscalar=cifti_dscalar, metric=metric,
                       roilabel=roilabel, toolboxdata=toolboxdata,
-                      overwrite=overwrite, silent=silent)
+                      overwrite=overwrite, silent=silent, 
+                      pipeline_steps=pipeline_steps)
 
     #making sure ANTs, sciPy etc. only use evenly available threads per parallel job, then reinitialise at the end
     if sub_nthread < 1 or total_nthread < 1:
@@ -261,38 +272,41 @@ def scm_all(
     ####################################   
     #############stat summary###########
     
-    #prepare folder
-    os.makedirs(f"{outputdir}/stats/", exist_ok=True)
-    
-    #will loop through applicable metrics
-    if isinstance(metric, str):
-        metric=[metric]
-    
-    #add _stats to specify tables to read from
-    stat_metrics = [f"{m}_stats" for m in metric]
-    #will also include the anatomical atlas tables for fsaverage
-    if template=='fsaverage':
-            stat_metrics = stat_metrics + [f"{m}_atlas" for m in stat_metrics]
-    
-    if cifti_dscalar is None:
-        metrics_dir=f"{outputdir}/surface_metrics/"
+    if pipeline_steps["mesh_metrics"] or pipeline_steps["cifti_metrics"]:
+        #prepare folder
+        os.makedirs(f"{outputdir}/stats/", exist_ok=True)
+        
+        #will loop through applicable metrics
+        if isinstance(metric, str):
+            metric=[metric]
+        
+        #add _stats to specify tables to read from
+        stat_metrics = [f"{m}_stats" for m in metric]
+        #will also include the anatomical atlas tables for fsaverage
+        if template=='fsaverage':
+                stat_metrics = stat_metrics + [f"{m}_atlas" for m in stat_metrics]
+        
+        if cifti_dscalar is None:
+            metrics_dir=f"{outputdir}/surface_metrics/"
+        else:
+            metrics_dir=f"{outputdir}/surface_metrics_cifti/"
+        
+        for m_stat in stat_metrics:
+            cohortwide_stats(
+            inputdir=metrics_dir,
+            table=m_stat, 
+            column=cohort_stats_column,  
+            save=True,
+            outputdir=f"{outputdir}/stats/"
+            )
     else:
-        metrics_dir=f"{outputdir}/surface_metrics_cifti/"
-    
-    for m_stat in stat_metrics:
-        cohortwide_stats(
-        inputdir=metrics_dir,
-        table=m_stat, 
-        column=cohort_stats_column,  
-        save=True,
-        outputdir=f"{outputdir}/stats/"
-        )
+        if not silent:
+            print("Summary statistics were not computed as mesh_metrics() or cifti_metrics() was disabled in the pipeline_steps argument.")
     
     ####################################   
     ################QC##################
     #outliers report (structural only, since CIFTI data is all on the same template surface)
-    
-    if qc_check_outliers:
+    if pipeline_steps["autoqc_outliers"]:
         if not silent:
             print("Identifying outliers for each subject and region...")
         sub_surf = f"{outputdir}/sub_surfaces/" #only exists if vol2surf ran at all
@@ -307,50 +321,58 @@ def scm_all(
                     if not flagged_structures:
                         continue
                     print(f"Outlier detected for {subid}: {flagged_structures}")
-        
+    else:
+        if not silent:
+            print(f"Skipping autoqc_outliers() as per the pipeline_steps argument")
+    
     ####################################   
     ###########Visual report############
-    if not silent:
-        print("Generating final visual reports...")
     
-    #This is another run of parallel jobs to generate visual report
-    #It is down separately due to it accounting for outliers generated by autoqc_outliers
-    if qc_report_metric_proj is None:
-        qc_report_metric_proj=metric[0]
-    
-    job=partial(_visual_report_job, outputdir=outputdir, template=template,      qc_report_metric_proj=qc_report_metric_proj, qc_outliers_table=qc_outliers_table,
-                qc_outlier_threshold=qc_outlier_threshold, qc_report_cols=qc_report_cols, qc_report_rows=qc_report_rows, qc_report_cmap=qc_report_cmap, cifti_dscalar=cifti_dscalar, sub_list=sub_list, overwrite=overwrite, silent=silent)
-    
-    try:
-        #run one subject per worker
-        results = []
-        with ProcessPoolExecutor(max_workers=nworkers,
-                                 mp_context=mp.get_context("spawn")) as executor:
-            futures = {executor.submit(job, s): s for s in sub_list}
-            for fut in tqdm(as_completed(futures), total=len(sub_list),
-                            disable=silent, desc="Processing"):
-                subid = futures[fut]
-                try:
-                    res = fut.result()
-                except Exception as e:  #worker died, not a Python error in the job
-                    res = (subid, f"worker crashed: {type(e).__name__}: {e}")
-                results.append(res)
-    finally:
-        for k, v in old_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-    
-    failed = [(s, status) for s, status in results if status]
-    if failed:
-        print(f"{len(failed)} subject(s) failed, see {outputdir}/logs/:")
-        for s, status in failed:
-            print(f"  {s}: {status}")
-        if all("BrokenProcessPool" in str(status) for _, status in failed):
-            print("All workers crashed before starting. Try restarting the Python session. If it persists, "
-                  "run scm_all() from a script (under an `if __name__ == \"__main__\":` condition) "
-                  "to see the worker's error.")
+    if pipeline_steps["visual_qc_report"]:
+        if not silent:
+            print("Generating final visual reports...")
+        
+        #This is another run of parallel jobs to generate visual report
+        #It is down separately due to it accounting for outliers generated by autoqc_outliers
+        if qc_report_metric_proj is None:
+            qc_report_metric_proj=metric[0]
+        
+        job=partial(_visual_report_job, outputdir=outputdir, template=template,      qc_report_metric_proj=qc_report_metric_proj, qc_outliers_table=qc_outliers_table,
+                    qc_outlier_threshold=qc_outlier_threshold, qc_report_cols=qc_report_cols, qc_report_rows=qc_report_rows, qc_report_cmap=qc_report_cmap, cifti_dscalar=cifti_dscalar, sub_list=sub_list, overwrite=overwrite, silent=silent)
+        
+        try:
+            #run one subject per worker
+            results = []
+            with ProcessPoolExecutor(max_workers=nworkers,
+                                    mp_context=mp.get_context("spawn")) as executor:
+                futures = {executor.submit(job, s): s for s in sub_list}
+                for fut in tqdm(as_completed(futures), total=len(sub_list),
+                                disable=silent, desc="Processing"):
+                    subid = futures[fut]
+                    try:
+                        res = fut.result()
+                    except Exception as e:  #worker died, not a Python error in the job
+                        res = (subid, f"worker crashed: {type(e).__name__}: {e}")
+                    results.append(res)
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        
+        failed = [(s, status) for s, status in results if status]
+        if failed:
+            print(f"{len(failed)} subject(s) failed, see {outputdir}/logs/:")
+            for s, status in failed:
+                print(f"  {s}: {status}")
+            if all("BrokenProcessPool" in str(status) for _, status in failed):
+                print("All workers crashed before starting. Try restarting the Python session. If it persists, "
+                    "run scm_all() from a script (under an `if __name__ == \"__main__\":` condition) "
+                    "to see the worker's error.")
+    else:
+        if not silent:
+            print(f"Skipping visual_qc_report() as per the pipeline_steps argument")
     
     #####################
     #####################
@@ -373,35 +395,51 @@ def scm_all(
 def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
                 dilate_roi, erode_roi, dilation_kernel, erosion_kernel, 
                 shape_smooth, metric, metric_smooth,
-                native_meshes, overwrite, silent):
+                native_meshes, overwrite, silent, pipeline_steps):
     
     with open(f"{outputdir}/logs/job_{subid}.txt", "w") as f, contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
         try:
             if not silent:
                 print(f"Starting job for {subid}")
             
-            subseg_getvol(inputdir=inputdir, outputdir=outputdir, template=template,
-                        toolboxdata=toolboxdata, overwrite=overwrite,
-                        sub_list=subid)
-                        
+            if pipeline_steps["subseg_getvol"]:
+                subseg_getvol(inputdir=inputdir, outputdir=outputdir, template=template,
+                            toolboxdata=toolboxdata, overwrite=overwrite,
+                            sub_list=subid)
+            else: 
+                if not silent:
+                    print(f"Skipping subseg_getvol() as per the pipeline_steps argument")
+            
             #subject id reformatted as in subseg_getvol (limited to sub-xxx) for SCM
             pattern = r'(sub-[\w-]+)'
             subid=re.search(pattern, subid).group(1) 
             
-            vol2surf(inputdir=f"{outputdir}/sub_volumes", outputdir=outputdir,
-                    roilabel=roilabel, dilate_roi=dilate_roi, erode_roi=erode_roi,
-                    dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
-                    smoothing=shape_smooth, overwrite=overwrite,
-                    sub_list=subid)
-            
-            mesh_metrics(inputdir=f"{outputdir}/sub_surfaces", outputdir=outputdir,
-                        template=template, toolboxdata=toolboxdata, metric=metric,
-                        roilabel=roilabel, smooth=metric_smooth,
-                        native_meshes=native_meshes, overwrite=overwrite,
+            if pipeline_steps["vol2surf"]:
+                vol2surf(inputdir=f"{outputdir}/sub_volumes", outputdir=outputdir,
+                        roilabel=roilabel, dilate_roi=dilate_roi, erode_roi=erode_roi,
+                        dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
+                        smoothing=shape_smooth, overwrite=overwrite,
                         sub_list=subid)
+            else: 
+                if not silent:
+                    print(f"Skipping vol2surf() as per the pipeline_steps argument")
             
-            merge_all(inputdir=f"{outputdir}/surface_metrics/", template=template,
-                      toolboxdata=toolboxdata, overwrite=overwrite, sub_list=subid)
+            if pipeline_steps["mesh_metrics"]:
+                mesh_metrics(inputdir=f"{outputdir}/sub_surfaces", outputdir=outputdir,
+                            template=template, toolboxdata=toolboxdata, metric=metric,
+                            roilabel=roilabel, smooth=metric_smooth,
+                            native_meshes=native_meshes, overwrite=overwrite,
+                            sub_list=subid)
+            else: 
+                if not silent:
+                    print(f"Skipping mesh_metrics() as per the pipeline_steps argument")
+            
+            if pipeline_steps["merge_all"]:
+                merge_all(inputdir=f"{outputdir}/surface_metrics/", template=template,
+                        toolboxdata=toolboxdata, overwrite=overwrite, sub_list=subid)
+            else: 
+                if not silent:
+                    print(f"Skipping merge_all() as per the pipeline_steps argument")
             
             if not silent:
                 print(f"Finished job {subid}")
@@ -412,28 +450,37 @@ def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
 
 #For CIFTI data (ASLprep, HCP pipeline etc.)
 def _cifti_job(subid, inputdir, outputdir, cifti_dscalar, metric, roilabel,
-               toolboxdata, overwrite, silent):
+               toolboxdata, overwrite, silent, pipeline_steps):
     os.makedirs(f"{outputdir}/logs/", exist_ok=True)
     with open(f"{outputdir}/logs/job_{subid}.txt", "w") as f, contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
         try:
             if not silent:
                 print(f"Starting job {subid}")
             
-            cifti_metrics(dscalar=cifti_dscalar, metric=metric, inputdir=inputdir,
-                        outputdir=outputdir, roilabel=roilabel,
-                        toolboxdata=toolboxdata, overwrite=overwrite,
-                        sub_list=subid, keep_volumes=True)
-                        
+            if pipeline_steps["cifti_metrics"]: 
+                cifti_metrics(dscalar=cifti_dscalar, metric=metric, inputdir=inputdir,
+                            outputdir=outputdir, roilabel=roilabel,
+                            toolboxdata=toolboxdata, overwrite=overwrite,
+                            sub_list=subid, keep_volumes=True)
+            else: 
+                if not silent:
+                    print(f"Skipping cifti_metrics() as per the pipeline_steps argument")
+            
             #because cifti outputs BIDS levels as subject directory, identify those containing the subid
             cifti_sub_list = [
                 d for d in os.listdir(os.path.join(outputdir,"surface_metrics_cifti"))
                 if os.path.isdir(os.path.join(outputdir,"surface_metrics_cifti",d))
                 and subid in d
             ]
-            merge_all(inputdir=f"{outputdir}/surface_metrics_cifti/", metric=metric,
-                      template='fsaverage', toolboxdata=toolboxdata,
-                      overwrite=overwrite, sub_list=cifti_sub_list)
-                    
+            
+            if pipeline_steps["merge_all"]:
+                merge_all(inputdir=f"{outputdir}/surface_metrics_cifti/", metric=metric,
+                        template='fsaverage', toolboxdata=toolboxdata,
+                        overwrite=overwrite, sub_list=cifti_sub_list)
+            else: 
+                if not silent:
+                    print(f"Skipping merge_all() as per the pipeline_steps argument")
+            
             if not silent:
                 print(f"Finished job {subid}")
             return (subid, None)

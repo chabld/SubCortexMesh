@@ -370,7 +370,7 @@ def surf_qcplot(
 
 def autoqc_outliers(
     inputdir: Union[str, Path], 
-    n_sd: float = 2,
+    n_sd: float = 2.5,
     outputdir: Optional[Union[str, Path]] = None,
     silent: bool = False,
     ):
@@ -395,7 +395,7 @@ def autoqc_outliers(
         The sub_surfaces/ directory where the surface objects were outputted (using vol2surf()).
     n_sd : float
         The number of standard deviations from the mean feature value, above or under 
-        which a subject's label is to be flagged as an outlier. Default is 2.
+        which a subject's label is to be flagged as an outlier. Default is 2.5.
     outputdir : str, Path, optional
         A path to the directory where the outlier table can be saved as "autoqc_outliers.csv" sheet.
     silent : bool
@@ -781,7 +781,7 @@ def _rigid_procrustes(X, Y):
     if np.linalg.det(R) < 0:
         V[-1, :] *= -1
         R = V.T @ U.T
-    if Rotation.from_matrix(R).magnitude() > np.deg2rad(90):
+    if Rotation.from_matrix(R).magnitude() > np.deg2rad(45):
         R = np.eye(3)
     return R, my - R @ mx
 
