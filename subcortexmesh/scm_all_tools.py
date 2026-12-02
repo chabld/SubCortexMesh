@@ -202,26 +202,6 @@ def scm_all(
     #record duration
     start_time = time.perf_counter()
     
-    if cifti_dscalar is not None and not isinstance(metric, str):
-        raise ValueError("The cifti_dscalar argument was given. For CIFTI data, the metric argument must be a single string matching the cifti_dscalar (e.g. metric='reho').")
-    
-    if cifti_dscalar is None:
-        job = partial(_struct_job, inputdir=inputdir, outputdir=outputdir,
-                      template=template, toolboxdata=toolboxdata,
-                      roilabel=roilabel, dilate_roi=dilate_roi, erode_roi=erode_roi,
-                      dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
-                      shape_smooth=shape_smooth, metric=metric,
-                      metric_smooth=metric_smooth, native_meshes=native_meshes,
-                      overwrite=overwrite, silent=silent, pipeline_steps=pipeline_steps)
-    else:
-        if not silent:
-            print("cifti_dscalar specified. Processing CIFTI data only")
-        job = partial(_cifti_job, inputdir=inputdir, outputdir=outputdir,
-                      cifti_dscalar=cifti_dscalar, metric=metric,
-                      roilabel=roilabel, toolboxdata=toolboxdata,
-                      overwrite=overwrite, silent=silent, 
-                      pipeline_steps=pipeline_steps)
-
     #making sure ANTs, sciPy etc. only use evenly available threads per parallel job, then reinitialise at the end
     if sub_nthread < 1 or total_nthread < 1:
         raise ValueError("total_nthread and sub_nthread must be at least 1.")
@@ -229,45 +209,69 @@ def scm_all(
         raise ValueError("sub_nthread cannot be larger than total_nthread.") 
     nworkers = max(1, min(total_nthread // sub_nthread, len(sub_list))) 
     thread_vars = ("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", "OMP_NUM_THREADS",
-                   "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+                "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
     old_env = {k: os.environ.get(k) for k in thread_vars}
     os.environ.update({k: str(sub_nthread) for k in thread_vars})
     if not silent:
         print(f"{total_nthread} CPU threads set: each subject will be assigned {sub_nthread} CPU threads, {nworkers} subject(s) at a time.")
     
-    #prepare logs folder
-    os.makedirs(f"{outputdir}/logs/", exist_ok=True)
-    
-    try:
-        #run one subject per worker
-        results = []
-        with ProcessPoolExecutor(max_workers=nworkers,
-                                 mp_context=mp.get_context("spawn")) as executor:
-            futures = {executor.submit(job, s): s for s in sub_list}
-            for fut in tqdm(as_completed(futures), total=len(sub_list),
-                            disable=silent, desc="Processing"):
-                subid = futures[fut]
-                try:
-                    res = fut.result()
-                except Exception as e:  #worker died, not a Python error in the job
-                    res = (subid, f"worker crashed: {type(e).__name__}: {e}")
-                results.append(res)
-    finally:
-        for k, v in old_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-    
-    failed = [(s, status) for s, status in results if status]
-    if failed:
-        print(f"{len(failed)} subject(s) failed, see {outputdir}/logs/:")
-        for s, status in failed:
-            print(f"  {s}: {status}")
-        if all("BrokenProcessPool" in str(status) for _, status in failed):
-            print("All workers crashed before starting. Try restarting the Python session. If it persists, "
-                  "run scm_all() from a script (under an `if __name__ == \"__main__\":` condition) "
-                  "to see the worker's error.")
+    if pipeline_steps["subseg_getvol"] or pipeline_steps["vol2surf"] or pipeline_steps["mesh_metrics"] or pipeline_steps["cifti_metrics"] or pipeline_steps["merge_all"]:
+        if cifti_dscalar is not None and not isinstance(metric, str):
+            raise ValueError("The cifti_dscalar argument was given. For CIFTI data, the metric argument must be a single string matching the cifti_dscalar (e.g. metric='reho').")
+        
+        if cifti_dscalar is None:
+            job = partial(_struct_job, inputdir=inputdir, outputdir=outputdir,
+                        template=template, toolboxdata=toolboxdata,
+                        roilabel=roilabel, dilate_roi=dilate_roi, erode_roi=erode_roi,
+                        dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
+                        shape_smooth=shape_smooth, metric=metric,
+                        metric_smooth=metric_smooth, native_meshes=native_meshes,
+                        overwrite=overwrite, silent=silent, pipeline_steps=pipeline_steps)
+        else:
+            if not silent:
+                print("cifti_dscalar specified. Processing CIFTI data only")
+            job = partial(_cifti_job, inputdir=inputdir, outputdir=outputdir,
+                        cifti_dscalar=cifti_dscalar, metric=metric,
+                        roilabel=roilabel, toolboxdata=toolboxdata,
+                        overwrite=overwrite, silent=silent, 
+                        pipeline_steps=pipeline_steps)
+        
+        #prepare logs folder
+        os.makedirs(f"{outputdir}/logs/", exist_ok=True)
+        
+        try:
+            #run one subject per worker
+            results = []
+            with ProcessPoolExecutor(max_workers=nworkers,
+                                    mp_context=mp.get_context("spawn")) as executor:
+                futures = {executor.submit(job, s): s for s in sub_list}
+                for fut in tqdm(as_completed(futures), total=len(sub_list),
+                                disable=silent, desc="Processing"):
+                    subid = futures[fut]
+                    try:
+                        res = fut.result()
+                    except Exception as e:  #worker died, not a Python error in the job
+                        res = (subid, f"worker crashed: {type(e).__name__}: {e}")
+                    results.append(res)
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        
+        failed = [(s, status) for s, status in results if status]
+        if failed:
+            print(f"{len(failed)} subject(s) failed, see {outputdir}/logs/:")
+            for s, status in failed:
+                print(f"  {s}: {status}")
+            if all("BrokenProcessPool" in str(status) for _, status in failed):
+                print("All workers crashed before starting. Try restarting the Python session. If it persists, "
+                    "run scm_all() from a script (under an `if __name__ == \"__main__\":` condition) "
+                    "to see the worker's error.")
+    else:
+        if not silent:
+            print("Skipping preprocessing steps as per the pipeline_steps argument")
     
     ####################################   
     #############stat summary###########
@@ -299,9 +303,6 @@ def scm_all(
             save=True,
             outputdir=f"{outputdir}/stats/"
             )
-    else:
-        if not silent:
-            print("Summary statistics were not computed as mesh_metrics() or cifti_metrics() was disabled in the pipeline_steps argument.")
     
     ####################################   
     ################QC##################
