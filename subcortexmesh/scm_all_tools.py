@@ -215,6 +215,9 @@ def scm_all(
     if not silent:
         print(f"{total_nthread} CPU threads set: each subject will be assigned {sub_nthread} CPU threads, {nworkers} subject(s) at a time.")
     
+    #prepare logs folder
+    os.makedirs(f"{outputdir}/logs/", exist_ok=True)
+    
     if pipeline_steps["subseg_getvol"] or pipeline_steps["vol2surf"] or pipeline_steps["mesh_metrics"] or pipeline_steps["cifti_metrics"] or pipeline_steps["merge_all"]:
         if cifti_dscalar is not None and not isinstance(metric, str):
             raise ValueError("The cifti_dscalar argument was given. For CIFTI data, the metric argument must be a single string matching the cifti_dscalar (e.g. metric='reho').")
@@ -235,9 +238,6 @@ def scm_all(
                         roilabel=roilabel, toolboxdata=toolboxdata,
                         overwrite=overwrite, silent=silent, 
                         pipeline_steps=pipeline_steps)
-        
-        #prepare logs folder
-        os.makedirs(f"{outputdir}/logs/", exist_ok=True)
         
         try:
             #run one subject per worker
@@ -452,7 +452,7 @@ def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
 #For CIFTI data (ASLprep, HCP pipeline etc.)
 def _cifti_job(subid, inputdir, outputdir, cifti_dscalar, metric, roilabel,
                toolboxdata, overwrite, silent, pipeline_steps):
-    os.makedirs(f"{outputdir}/logs/", exist_ok=True)
+    
     with open(f"{outputdir}/logs/job_{subid}.txt", "w") as f, contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
         try:
             if not silent:
