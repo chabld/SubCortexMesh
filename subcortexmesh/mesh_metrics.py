@@ -458,15 +458,14 @@ def mesh_metrics(
                         #SVD basically gets rotation/reflection (across objects X-to-Y for matrix U, Y-to-X for matrix V) based on cov matrix
                         R = V.T @ U.T #the best rotation according to the procrustes solution
                         
-                        #check if the matrix' determinant is -1: if so, means the points were mirrored to fit,
-                        #but we want to preserve hemispheric "orientation", so signs are flipped back in that case
+                        #check if the matrix' determinant is -1: if so, means the points were mirrored to fit, but we want to preserve hemispheric "orientation", so signs are flipped back if that happens
                         if np.linalg.det(R) < 0:
                             V[-1, :] *= -1
                             R = V.T @ U.T 
                         
                         #limit rotation so it does not flip completely
                         rot = Rotation.from_matrix(R)
-                        if rot.magnitude() > np.deg2rad(90):  #limit rotation to 90 degrees radians
+                        if rot.magnitude() > np.deg2rad(45):  #limit rotation to 45 degrees radians
                             R = np.eye(3) #no rotation
                         
                         #get translation vector needed to shift rotated X so its points align with Y's
