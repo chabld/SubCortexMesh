@@ -243,6 +243,9 @@ def vol2surf(
                     
                     #to check surf/vol alignment visually, comment out add_volume to just check mesh's shape
                     if plot_volnext2surf:
+                        if not silent:
+                            print(f"Opening volume and surface plot...") 
+                        
                         plotter = pv.Plotter()
                         #get size to adapt camera zoom
                         bounds = mesh.bounds

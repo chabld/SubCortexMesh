@@ -98,6 +98,9 @@ def merge_all(
         merged_mesh = appendFilter.GetOutput()
         
         if plot_merged:
+            if not silent:
+                print(f"Opening merged plot...") 
+            
             vis_merged(merged_vtk=merged_mesh)
         
         return merged_mesh

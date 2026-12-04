@@ -773,7 +773,7 @@ def _curve_points(poly, n=200):
     pts = np.array([poly.GetPoint(i) for i in range(poly.GetNumberOfPoints())], dtype=np.float64)
     return pts if len(pts) <= n else pts[np.linspace(0, len(pts) - 1, n).round().astype(int)]
 
-def _rigid_procrustes(X, Y):
+def _rigid_procrustes(X, Y, max_rot):
     """Rotation R and translation t aligning X to Y (no scaling, no mirroring)."""
     mx, my = X.mean(axis=0), Y.mean(axis=0)
     U, _, V = np.linalg.svd((X - mx).T @ (Y - my))
@@ -781,15 +781,15 @@ def _rigid_procrustes(X, Y):
     if np.linalg.det(R) < 0:
         V[-1, :] *= -1
         R = V.T @ U.T
-    if Rotation.from_matrix(R).magnitude() > np.deg2rad(45):
+    if Rotation.from_matrix(R).magnitude() > np.deg2rad(max_rot):
         R = np.eye(3)
     return R, my - R @ mx
 
-def _alignment_matrix(native, template_mesh, native_curve, template_curve):
+def _alignment_matrix(native, template_mesh, native_curve, template_curve, max_rot):
     """4x4 matrix: medial-curve Procrustes, then ICP (similarity), as in mesh_metrics()."""
     s, t_ = _curve_points(native_curve), _curve_points(template_curve)
     m = min(len(s), len(t_))
-    R, t = _rigid_procrustes(s[:m], t_[:m])
+    R, t = _rigid_procrustes(s[:m], t_[:m], max_rot)
     P = np.eye(4)
     P[:3, :3], P[:3, 3] = R, t
     
@@ -851,9 +851,15 @@ def _load_region(inputdir, subid, region, metrics, template, silent):
             print(f"  => given metrics not found in native space {region}. Use the native_meshes=True argument when generating the surface_metrics/ directory.")
         return None
     
+    #retrieve max_rot information as stored by mesh_metrics
+    if "max_rot" in native.field_data:
+        max_rot = float(native.field_data["max_rot"][0])
+    else:
+        max_rot = 45
+    
     template_mesh = pv.read(template_paths[available[0]])
     template_curve = extract_medial_curve(template_mesh, region, n_slices=100)
-    M = _alignment_matrix(native, template_mesh, curve, template_curve)
+    M = _alignment_matrix(native, template_mesh, curve, template_curve, max_rot)
     for obj in (native, curve, volume):
         #same transform for surface, curve and voxels so columns 1-4 stay consistent
         obj.points = np.asarray(obj.points, dtype=np.float64) @ M[:3, :3].T + M[:3, 3]

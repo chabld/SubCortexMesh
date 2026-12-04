@@ -29,6 +29,7 @@ def mesh_metrics(
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
                                        'left-pallidum', 'right-pallidum', 'left-putamen', 'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala', 'right-amygdala', 'left-hippocampus','right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', 'brain-stem'],
     smooth: tuple[int, int, int] = (0, 5, 5),
+    max_rot: Optional[int] = 45,
     plot_medial_curve: bool = False,
     plot_projection: bool = False,
     native_meshes: bool = False,
@@ -86,6 +87,9 @@ def mesh_metrics(
         In the following order: thickness, surface area, curvature. There should be 
         always three floats corresponding to that order, even if some metrics are not 
         selected in the "metric" argument.
+    max_rot : int, optional
+        The maximum rotation of the subject-to-template mesh alignment. Reducing or 
+        increasing it may help refine failed standardisations. Default is 45 degrees.
     plot_medial_curve: bool
         Whether to plot the mesh and its computed medial curve. Default is False.
     plot_projection: bool
@@ -213,6 +217,8 @@ def mesh_metrics(
                     subject_medial_curve = extract_medial_curve(subject_mesh, base, n_slices=100)
                     
                     if plot_medial_curve:
+                        if not silent:
+                            print(f"Opening medial curve plot...") 
                         #script to plot (transparent) surface and its medical curve crossing through
                         vis_medialcurve(subject_mesh, subject_medial_curve, base, subid)
                         
@@ -392,6 +398,13 @@ def mesh_metrics(
                             print(f"   Saving subject-space mesh to {subid}/native_space/...")
                         os.makedirs(f"{subdir}/native_space/", exist_ok=True)
                         
+                        #save maximum rotation metadata so it can be reused by the visual report
+                        #the visual report realigns for the sake of visual correspondance
+                        arr = vtk.vtkFloatArray()
+                        arr.SetName("max_rot")
+                        arr.InsertNextValue(float(max_rot))
+                        subject_mesh.GetFieldData().AddArray(arr)
+                        
                         #guarantee overwriting
                         out_path=f"{subdir}/native_space/{base.lower()}_native.vtk"
                         if os.path.exists(out_path):
@@ -441,7 +454,7 @@ def mesh_metrics(
                     
                     #custom procrustres function (no scaling)
                     #aligns subject curve's coordinates without resizing to the template's curve coordinates
-                    def rigid_procrustes(X, Y):
+                    def rigid_procrustes(X, Y, max_rot):
                         #each curve imported as array (here X is subject, Y is template)
                         X = np.asarray(X, dtype=np.float64) 
                         Y = np.asarray(Y, dtype=np.float64)
@@ -465,7 +478,7 @@ def mesh_metrics(
                         
                         #limit rotation so it does not flip completely
                         rot = Rotation.from_matrix(R)
-                        if rot.magnitude() > np.deg2rad(45):  #limit rotation to 45 degrees radians
+                        if rot.magnitude() > np.deg2rad(max_rot):  #limit rotation to 45 degrees radians
                             R = np.eye(3) #no rotation
                         
                         #get translation vector needed to shift rotated X so its points align with Y's
@@ -475,7 +488,8 @@ def mesh_metrics(
                         return R, t
                     
                     def align_subject_by_curve(subject_mesh, template_mesh,
-                                                subject_medial_curve, template_medial_curve):
+                                                subject_medial_curve, template_medial_curve,
+                                                max_rot):
                         #get curves
                         subj_curv = uniform_subsample(pts_to_array(subject_medial_curve))
                         tmpl_curv = uniform_subsample(pts_to_array(template_medial_curve))
@@ -484,7 +498,7 @@ def mesh_metrics(
                         subj_curv, tmpl_curv = subj_curv[:m], tmpl_curv[:m]
                         
                         #estimate rigid transform from curves
-                        R, t = rigid_procrustes(subj_curv, tmpl_curv)
+                        R, t = rigid_procrustes(subj_curv, tmpl_curv, max_rot)
                         
                         #apply obtained rotation/shift transforms the subject's points
                         subj_aligned = vtk.vtkPolyData()
@@ -504,7 +518,8 @@ def mesh_metrics(
                     
                     aligned_subject_mesh, R, t = align_subject_by_curve(
                         subject_mesh, template_mesh,
-                        subject_medial_curve, template_medial_curve)
+                        subject_medial_curve, template_medial_curve,
+                        max_rot)
                     
                     #additional alignment of subject mesh to template mesh at the vertex level 
                     #for optimisation (Iterative Closest Point)
@@ -592,6 +607,8 @@ def mesh_metrics(
                     ##############################plot#######################################
                     
                     if plot_projection:
+                        if not silent:
+                            print(f"Opening projection plot...") 
                         #to visualise subject and template's thickness surfaces next to each other
                         if getting_thickness:
                             vis_nativetotemplate(aligned_subject_mesh, subject_mesh_templatespace, 'thickness', base, subid, template)
