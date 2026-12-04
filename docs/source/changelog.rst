@@ -12,6 +12,7 @@ NEW FEATURES
 - `scm_all()` now has a "qc_check_outliers" boolean argument to let users disable outliers check.
 - `scm_all()` now gives the option to choose which pipeline stages to run or not (`pipeline_steps` argument).
 - For `mesh_metrics`, the overwrite argument is no longer need for native space meshes to be written when a surface_metrics() output was already generated in template space and is only missing the native_space/ optional output. 
+- `mesh_metrics` now lets users choose the rotation cap for curve-to-curve alignments. Restricting or increasing this cap can help subjects with failed strandardisation. 
 - `visual_qc_report()` Now applies the alignment and scaling that mesh_metrics applies to the subject mesh before projection to its template to make the comparison clearer. 
 - New `clear_scm_tmp()` function allows users to quickly clear SubCortexMesh's generated tmp directory if a process was interrupted without removing the subject's tmp files (those files guarantees no subject overlaps during parallel processes).
 - `vol2surf()` now gives more custom option for the dilation and erosion process (can be one or the other, and each kernel value can be tuned)
