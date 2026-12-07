@@ -82,7 +82,9 @@ def scm_all(
         preprocessing data inside. For FreeSurfer, typically the $SUBJECTS_DIR given 
         to the recon-all pipeline. For FSL, a directory with one subdirectory per 
         subject, each receiving its output from run_first_all. For CIFTI data output, a 
-        directory where the CIFTI objects were outputted.
+        directory where the CIFTI objects were outputted. If the subseg_getvol() step
+        is to be skipped (pipeline_steps argument), inputdir can be any folder that
+        contains subject subfolders (sub_volumes, sub_surfaces etc.).
     outputdir : str, Path
         The path where all the subcortical data, including individual volumes, surfaces, 
         metrics,  statistics files, and logs will be created.
