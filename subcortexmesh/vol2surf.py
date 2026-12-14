@@ -210,7 +210,11 @@ def vol2surf(
                     #Smooth the surface as pixellated 3D volume will make surface coarse 
                     #https://examples.vtk.org/site/Cxx/Modelling/SmoothDiscreteMarchingCubes/ default settings
                     if smoothing > 0:
-                        passBand = 0.001
+                        if smoothing < 5: 
+                            passBand = 0.1 #very low smooth iter are too unstable for restricted passband 
+                        else:
+                            passBand = 0.001
+                        
                         featureAngle = 120.0
                         smooth = vtk.vtkWindowedSincPolyDataFilter() #smoothing function
                         smooth.SetInputConnection(dmc.GetOutputPort()) 
