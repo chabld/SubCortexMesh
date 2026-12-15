@@ -20,7 +20,7 @@ def vol2surf(
     dilate_roi: bool = True,
     erode_roi: bool = True,
     dilation_kernel: Sequence[int] = [5,5,5],
-    erosion_kernel: Sequence[int] = [4,4,4],
+    erosion_kernel: Sequence[int] = [5,5,5],
     smoothing: int = 15,
     plot_volnext2surf: bool = False,
     overwrite: bool = True,
@@ -65,7 +65,7 @@ def vol2surf(
     dilation_kernel : int, sequence
         If dilate_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to first dilate the region's volume, before eroding. Default is [5,5,5].
     erosion_kernel : int, sequence
-        If erode_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to erode the region's volume, after dilating. Default is [4,4,4]. It is slightly smaller than the dilation kernel to guarantee abnormal holes and stray background voxels are gone.
+        If erode_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to erode the region's volume, after dilating. Default is [5,5,5]. 
     smoothing: int
         The number of iterations of the smoothing procedure (0 will apply no smoothing). The 
         settings are otherwise those of VTK's SmoothDiscreteMarchingCubes.  Default is 15.

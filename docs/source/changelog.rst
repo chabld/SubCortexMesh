@@ -6,26 +6,29 @@ v1.4.0 (TBC)
 
 NEW FEATURES
 ~~~~~~~~~~~~
-- `cohortwide_stats()` is now part of the `scm_all()` pipeline. The argument `cohort_stats_column` in the latter allows users to specify which column of the descriptive stats tables to concatenate across the cohort (default is 'mean'). If the template is 'fsaverage', `scm_all()` will also extract stat tables from the anatomical atlas.
-- `cohortwide_stats()` now allows users to just enter the metric name for the `table` argument (instead of e.g. "thickness_stats". If '_stats' is not found, it will be appended automatically to the string given.
-- `scm_all()` now generates visual report during the parallel jobs themselves instead of after
-- `scm_all()` now has a "qc_check_outliers" boolean argument to let users disable outliers check.
-- `scm_all()` now gives the option to choose which pipeline stages to run or not (`pipeline_steps` argument).
-- For `mesh_metrics`, the overwrite argument is no longer need for native space meshes to be written when a surface_metrics() output was already generated in template space and is only missing the native_space/ optional output. 
-- `mesh_metrics` now lets users choose the rotation cap for curve-to-curve alignments. Restricting or increasing this cap can help subjects with failed strandardisation. 
-- `visual_qc_report()` Now applies the alignment and scaling that mesh_metrics applies to the subject mesh before projection to its template to make the comparison clearer. 
 - New `clear_scm_tmp()` function allows users to quickly clear SubCortexMesh's generated tmp directory if a process was interrupted without removing the subject's tmp files (those files guarantees no subject overlaps during parallel processes).
-- `vol2surf()` now gives more custom option for the dilation and erosion process (can be one or the other, and each kernel value can be tuned)
-- ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now  more robustly directs the medial curve of the amygdalae (always up-down directions), of the accumbens areas (anterior-posterior direction), and of the cerebella (the lower curve end estimated from the centroid of the broader middle slices as opposed to only from the lowest vertex coordinate) as inconsistencies across subjects have been noticed, with high spread of medial curve ends. This also improved cerebellar's subject-to-template curve alignments. When one curve's end fails to reach the mesh, the curve now arbitrarily extends 5 mm (instead of previously 50 mm), which helps later registration.
+- ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now  more robustly directs the medial curve of the amygdalae (always up-down directions), of the accumbens areas (anterior-posterior direction), and of the cerebella (the lower curve end estimated from the centroid of the broader middle slices as opposed to only from the lowest vertex coordinate) as inconsistencies across subjects have been noticed, with high spread of medial curve ends. This also improved cerebellar's subject-to-template curve alignments. 
 - ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now smoothes up medial curves with more overall consistent direction, further avoiding superficial "jumps". 
 - ⚠️ [Affects comparability to previous versions] Volume coregistration with ANTS has now been dropped from `subseg_getvol()`, as it had little to no effect on later surface standardisation, used slow multithreading and because rigid registration still slightly affected the shapes themselves. Only reorientation of axes (e.g., if Y flipped) to match the template convention is applied, if they don't match, with no form of resampling. `surf_qcplot()` now also requires a 'template' argument to apply this reorientation on the subject volume (using a temporary copy).
+- `cohortwide_stats()` is now part of the `scm_all()` pipeline. The argument `cohort_stats_column` in the latter allows users to specify which column of the descriptive stats tables to concatenate across the cohort (default is 'mean'). If the template is 'fsaverage', `scm_all()` will also extract stat tables from the anatomical atlas.
+- `cohortwide_stats()` now allows users to just enter the metric name for the `table` argument (instead of e.g. "thickness_stats". If '_stats' is not found, it will be appended automatically to the string given.
+- `scm_all()` now generates visual reports inside parallel jobs
+- `scm_all()` now prints a subject-wise runtime in seconds in the logs/ directory
+- `scm_all()` now has a "qc_check_outliers" boolean argument to let users disable the outliers check.
+- `scm_all()` now gives the option to choose which pipeline stages to run or not (`pipeline_steps` argument).
+- For `mesh_metrics`, the overwrite argument is no longer needed for native space meshes to be written when a `surface_metrics()` output was already generated in template space and is only missing the native_space/ optional output. 
+- `mesh_metrics` now lets users choose the rotation cap for curve-to-curve alignments. Restricting or increasing this cap can help for some subjects with failed subject-to-template alignment. 
+- `vol2surf()` now gives more custom option for the dilation and erosion process (can be one or the other, and each kernel value can be tuned).
+- `visual_qc_report()` Now applies the alignment and scaling that `mesh_metrics()` applies to the subject mesh before projection to its template to make the side-by-side comparison clearer. 
 
 FIXES
 ~~~~~
+- ⚠️ [Affects comparability to previous versions] Default kernel values (now tuneable) for dilation and erosion are now equal to minimise effects on shape metrics. Thickness increases as the dilation's kernel gets slightly larger than the erosion's (previous default, which can help with individual artefacts). 
 - For FSL FIRST outputs that include the cerebellar segmentations, `subseg_getvol()` now names the output "{subject-ID}_all_fast_firstseg_wcereb.nii.gz" instead of only "all_fast_firstseg_wcereb.nii.gz" for better standard naming.
 - `scm_all()` no longer fails to generate visual reports for outputs whose subject IDs had irregular names in their original preprocessed directories.
 - `scm_all()` no longer overwrite subject logs when generating visual reports after completing parallel processing stages
--  `subseg_getvol()` now detects volume segmentations that ended outside the grid after coregistration. VTK would treat cropped segmentations as non-closed shapes (holes in the mesh), creating issues with the medial curve drawing. When detected, the template grid is padded with background values where the crop happens. `vol2surf()` also pads the volume as a safeguard if the previous grid extension was not sufficient. 
+- `vol2surf()` pads the volume in case the grid border has been reached to avoid "holes" in the surface.
+- In `mesh_metrics()` When one curve's end fails to reach the mesh (in cases of holes, artefacts), the curve now arbitrarily extends 5 mm (instead of previously 50 mm, which was too much). This helps later standardisation.
 
 v1.3.0
 --------------
