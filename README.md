@@ -10,7 +10,7 @@ This toolbox provides commands to process and analyse surface-based measures of 
 
 - [Workflow](#workflow)
 - [Installation](#installation)
-- [Extracting and coregistering subcortical volumes](#extracting-and-coregistering-subcortical-volumes)
+- [Extracting subcortical volumes](#extracting-subcortical-volumes)
 - [Converting volumes to surfaces](#converting-volumes-to-surfaces) 
 - [Computing surface-based metrics](#computing-surface-based-metrics)
 - [Merging all surfaces](#merging-all-surfaces)
@@ -24,7 +24,7 @@ This toolbox provides commands to process and analyse surface-based measures of 
 
 For FreeSurfer and FSL outputs, the toolbox automatically converts a subjects directory's subcortical segmentation volumes to 3D surface meshes. SubCortexMesh:
 
--   Rigidly coregisters subject-space volumes to a template space (MNI). It solely does rotation and no interpolation to preserve subject-space dimensions.
+-   Reorient volume axes to match a template space's (MNI), without resampling or coregistration.
 
 -   Extracts individual regions-of-interest (ROIs) as separate volumes
 
@@ -83,11 +83,11 @@ python -c "from subcortexmesh import scm_all; scm_all(inputdir='FreeSurfer_sub_d
 
 Below, we detail how to run processing steps separately and interactively visualise in 3D their outputs one at a time.
 
-### Extracting and coregistering subcortical volumes
+### Extracting subcortical volumes
 
-The extraction of segmentation volumes is done on preprocessing subjects directories, where subcortical segmentations are available. Typically, a subject directory is the output `$SUBJECTS_DIR` for FreeSurfer's [recon-all pipeline](https://surfer.nmr.mgh.harvard.edu/fswiki/recon-all), and a directory where [run_first_all](https://fsl.fmrib.ox.ac.uk/fsl/docs/structural/first.html#segmentation-with-run_first_all) has sent its output in FSL. SubCortexMesh finds all subjects inside the directory and extracts their subcortical segmentation volumes ("aseg.mgz" in FreeSurfer,"\*all_fast_firstseg.nii.gz" in FSL). To facilitate later standardisation, those volumes are coregistered to their respective templates (fsaverage/MNI305 for FreeSurfer, MNI152 for FSL).
+The extraction of segmentation volumes is done on preprocessing subjects directories, where subcortical segmentations are available. Typically, a subject directory is the output `$SUBJECTS_DIR` for FreeSurfer's [recon-all pipeline](https://surfer.nmr.mgh.harvard.edu/fswiki/recon-all), and a directory where [run_first_all](https://fsl.fmrib.ox.ac.uk/fsl/docs/structural/first.html#segmentation-with-run_first_all) has sent its output in FSL. SubCortexMesh finds all subjects inside the directory and extracts their subcortical segmentation volumes ("aseg.mgz" in FreeSurfer,"\*all_fast_firstseg.nii.gz" in FSL). To facilitate later standardisation, those volumes axes are reoriented to the convention of their respective templates if they don't match already (fsaverage/MNI305 for FreeSurfer, MNI152 for FSL).
 
-Below is the command that automatically extracts and coregisters all subcortical volumes of a subjects directory:
+Below is the command that automatically reorients and extracts all subcortical volumes of a subjects directory:
 
 ``` python
 from subcortexmesh import subseg_getvol
@@ -109,8 +109,6 @@ Notes:
 -   SubCortexMesh follows the sub-\*\*\* convention for participant IDs and will only account for folders with names that contain such IDs.
 
 -   In FSL FIRST, optional [cerebellar surfaces](https://fsl.fmrib.ox.ac.uk/fsl/docs/structural/first.html#advanced-usage) also need to be named \**L-Cereb_first.nii.gz* and \**R-Cereb_first.nii.gz*.[^3]
-
--   The coregistration requires T1-weighted volumes to be present for each subject: a T1w volume should be stored as [sub-ID]/mri/T1.mgz for FreeSurfer and stored in the same "inputdir" path for FSL FIRST (the function will search for files containing the sub-ID and "T1w.nii" for each subject).
 
 [^3]: Cerebellar segmentations can be done in FSL with the following commands (do the same for `L_Cereb`): <br>
     `first_flirt [subject's T1file] "[subject's subdirectory]/[sub-id]" -cort` <br>

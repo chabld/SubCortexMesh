@@ -18,6 +18,7 @@ NEW FEATURES
 - `vol2surf()` now gives more custom option for the dilation and erosion process (can be one or the other, and each kernel value can be tuned)
 - ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now  more robustly directs the medial curve of the amygdalae (always up-down directions), of the accumbens areas (anterior-posterior direction), and of the cerebella (the lower curve end estimated from the centroid of the broader middle slices as opposed to only from the lowest vertex coordinate) as inconsistencies across subjects have been noticed, with high spread of medial curve ends. This also improved cerebellar's subject-to-template curve alignments.
 - ⚠️ [Affects comparability to previous versions] medial curve estimation improvements: `mesh_metrics()` now smoothes up medial curves with more overall consistent direction, further avoiding superficial "jumps". 
+- ⚠️ [Affects comparability to previous versions] Volume coregistration with ANTS has now been dropped from `subseg_getvol()`, as it had little to no effect on later surface standardisation, used slow multithreading and because rigid registration still slightly affected the shapes themselves. Only reorientation of axes (e.g., if Y flipped) to match the template convention is applied, if they don't match, with no form of resampling. `surf_qcplot()` now also requires a 'template' argument to apply this reorientation on the subject volume (using a temporary copy).
 
 FIXES
 ~~~~~

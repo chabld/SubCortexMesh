@@ -12,8 +12,10 @@ import pyvista as pv
 import numpy as np
 import pandas as pd
 import nibabel as nib
+import tempfile
 from sklearn.decomposition import PCA
 from subcortexmesh.mesh_metrics import extract_medial_curve
+from subcortexmesh import template_data_fetch
 from scipy.spatial.transform import Rotation
 from scipy import ndimage
 import matplotlib
@@ -28,6 +30,8 @@ from PIL import Image
 def surf_qcplot(
     volpath: Union[str, Path],
     surfdir: Union[str, Path],
+    template: str,
+    toolboxdata: Optional[Union[str, Path]] = None,
     vol_color_map: Optional[str] = "gray",
     outline_color_map: Optional[str] = "tab20",
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
@@ -36,16 +40,23 @@ def surf_qcplot(
     ):
     """Plotting subject surface boundaries on top of matching volume
     
-    This function function will plot all surfaces generated with vol2surf() for a given subject (normally stored in "sub_surfaces/sub-[id]/") and plot their boundaries on top of a selected .nii volume Because the surfaces are based on a volume rigidly coregistered to a template, the surfaces will match a volume generated with subseg_getvol(), i.e.  "sub_volumes/sub-[id]/ants_coreg/T1_[template]_rigid_coreg.nii.gz" (or any volume likewise coregistered).   
+    This function function will plot all surfaces generated with vol2surf() for a given subject (normally stored in "sub_surfaces/sub-[id]/") and plot their boundaries on top of a selected subject .nii volume the surfaces are based on (e.g., "[FREESURFER_SUBJECTS_DIR]/[sub-ID]/mri/T1.mgz" (or any similar volume in subject space).   
     
     Note that as per subseg_getvol(), individual regions-of-interest (ROIs) will have been inflated and smoothed by default to minimise graphical artefacts, which will naturally be reflected in the plot: regions will appear with slightly wider boundaries than their original anatomy. Another logical result is that ROI boundaries will appear overlapping, but since the surfaces are processed by SubCortexMesh entirely separately, this has no effect on the metrics values (ROIs overlapping here cannot be mixed up in their calculation by mesh_metrics() or merge_all()).
     
     Parameters
     ----------
     volpath : str, Path
-        The path to the volume to be plotted in the background (e.g., the T1 volume coregistered to fsaverage or fslfirst templates as part of subseg_getvol() in sub_volume/sub-[id]/ants_coreg/).
+        The path to the volume to be plotted in the background (e.g., "[FREESURFER_SUBJECTS_DIR]/[sub-ID]/mri/T1.mgz" (or any similar volume in subject space).
     surfdir : str, Path
         The path to the directory where subcortical .vtk meshes have been saved (normally, "sub_surfaces/sub-[id]".
+    template: str
+        The name of the template the surfaces are supposed to be matching to. For FreeSurfer
+        outputs, it is 'fsaverage'. For FSL FIRST, it is 'fslfirst'.
+    toolboxdata : str, Path, optional
+        The path of the "subcortexmesh_data" package data directory. The default path 
+        is assumed to be the user's home directory (pathlib's Path.home()). Users will 
+        be prompted to download it if not found.
     vol_color_map : str
         Name of the color map to be assigned to the background volume, as listed in matplotlib's colormaps. Default is "gray".
     outline_color_map : str
@@ -64,11 +75,36 @@ def surf_qcplot(
     ###################################################################
     ##################VOLUME/BOUNDARIES RENDER#########################
     
-    #Load volume
+    #template data is needed
+    toolboxdata=template_data_fetch(datapath=toolboxdata, template = template)
+    
+    #load template affines so axes orientation (direction, xyz) are later standardised
+    tmpl_path = (f"{toolboxdata}/template_data/fsaverage/T1.mgz" if template == 'fsaverage'
+                else f"{toolboxdata}/template_data/fslfirst/MNI152_T1_1mm_brain.nii.gz")
+    tmpl_ornt = nib.io_orientation(nib.load(tmpl_path).affine)
+    tmpl_codes = nib.aff2axcodes(nib.load(tmpl_path).affine)
+    
+    #if needed, reorient voxel axes to match the template's convention (permute/flip only: no resampling, no registration) and make a temporary reoriented volume
+    niivol = nib.load(volpath)
+    ornt = nib.orientations.ornt_transform(nib.io_orientation(niivol.affine), tmpl_ornt)
+    already_aligned = np.array_equal(ornt, nib.orientations.ornt_transform(tmpl_ornt, tmpl_ornt))
     vol_reader = vtk.vtkNIFTIImageReader()
-    vol_reader.SetFileName(volpath)
-    vol_reader.Update()
+    
+    #Load volume (original if no reorientation needed, temporary reoriented if needed)
+    if already_aligned:
+        vol_reader.SetFileName(volpath)
+        vol_reader.Update()
+    else:
+        print(f"Reorienting {nib.aff2axcodes(niivol.affine)} -> {tmpl_codes}")
+        niivol = niivol.as_reoriented(ornt) #permute/flip only: no resampling, no registration
+        with tempfile.TemporaryDirectory() as tmp:
+            reoriented = os.path.join(tmp, "reoriented.nii") 
+            nib.save(niivol, reoriented)
+            vol_reader.SetFileName(reoriented)
+            vol_reader.Update()  
+    
     vol = pv.wrap(vol_reader.GetOutput())
+    
     #convert volume to numpy array for later manipulation
     vol_arr = vol.point_data[vol.active_scalars_name].reshape(vol.dimensions, order="F")
     
@@ -828,8 +864,7 @@ def _load_region(inputdir, subid, region, metrics, template, silent):
     image = pv.wrap(reader.GetOutput())
     labels = np.rint(np.asarray(image.active_scalars)).astype(int).ravel()
     
-    #find components to avoid plotting stray voxels (usually removed by vol coregistration and
-    #not kept by vol2surf())
+    #find components to avoid plotting stray voxels (normally removed by vol2surf())
     mask = (labels == labels.max()).reshape(image.dimensions, order="F")
     lab, n = ndimage.label(mask)
     if n > 1:

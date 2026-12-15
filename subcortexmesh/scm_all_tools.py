@@ -43,6 +43,7 @@ def scm_all(
     metric: Union[str, Sequence[str]] = ['thickness', 'curvature', 'surfarea'],
     metric_smooth: tuple[int, int, int] = (0, 5, 5),
     native_meshes: bool = True,
+    max_rot: Optional[int] = 45,
     cifti_dscalar: Optional[str] = None, 
     cohort_stats_column: Optional[str] = "mean", 
     qc_n_sd: float = 2.5, 
@@ -64,7 +65,7 @@ def scm_all(
     
     scm_all() runs the following steps (wrapping key functions, please find their respective documentations for more details):
     
-    1. Extracting and coregistering subcortical volumes (subseg_getvol() function): subject segmentations are coregistered to their respective template space (fsaverage/MNI305 for FreeSurfer, MNI152 for FSL), and each subcortical volume extracted separately. 
+    1. Extracting subcortical volumes (subseg_getvol() function): each subcortical volume from the base segmentation (e.g., aseg.mgz or *all_fast_firstseg.nii.gz) extracted separately. 
     2. Converting volumes to surfaces (vol2surf() function): volumes are converted to surface. This includes pre-conversion dilation/erosion of the volume and smoothing of the surface.
     3. Computing surface-based metrics (mesh_metrics() function): extracts thickness, curvature and surface area metrics from the subcortical surfaces outputted, and projects the metrics in template space.  
     4. Merging all surfaces (merge_all() function): creates a new mesh merging all subcortical meshes outputted by mesh_metrics() in their corresponding template, for available metrics separately.
@@ -73,7 +74,7 @@ def scm_all(
     
     For CIFTI data, which only requires metrics and merging stages of the worklow, the cifti_metrics() and merge_all() functions are run. cifti_metrics() extracts CIFTI subcortical grayordinates and projects their values to the fsaverage surface template space. 
     
-    Parallel processing: scm_all() processes one subject per parallel process, each limited to the number of threads specified in sub_nthread (affects the volume coregistration). When scm_all() is run from a script file, the function must be placed after an `if __name__ == "__main__":` which makes sure Python won't raise a RuntimeError about starting new processes before bootstrapping has finished. That is not needed in an interactive session or Jupyter notebook.
+    Parallel processing: scm_all() processes one subject per parallel process, each limited to the number of threads specified in sub_nthread. When scm_all() is run from a script file, the function must be placed after an `if __name__ == "__main__":` which makes sure Python won't raise a RuntimeError about starting new processes before bootstrapping has finished. That is not needed in an interactive session or Jupyter notebook.
     
     Parameters
     ----------
@@ -131,6 +132,9 @@ def scm_all(
         This option is needed to print a quality check visual report. Whether to save 
         the meshes computed in subject space before they are projected to template space 
         (they will contain one scalar for each metric). Default is True.
+    max_rot : int, optional
+        The maximum rotation of the subject-to-template mesh alignment. Reducing or 
+        increasing it may help refine failed standardisations. Default is 45 degrees.
     cifti_dscalar : str, optional
         Only for CIFTI data processing: all non cifti-related arguments will be ignored if not None. The specific pattern of the CIFTI file names (.dscalar.nii). These files names differ with the values and processing pipelines, so a suffix e.g "_den-91k_stat-reho_boldmap.dscalar" specifies reho maps are to be extracted. Also requires one metric name (e.g., "reho") specified in the metric argument. The function will not extract multiple values ('reho', 'alff', 'cbf' etc.) so make sure the pattern contains one. Wildcards ".*" are allowed if someone wants to specify a BIDS pattern (e.g., ".*ses-2.*rest.*_den-91k_stat-reho_boldmap.dscalar" ).
     cohort_stats_column : str, optional
@@ -162,11 +166,11 @@ def scm_all(
         Whether files are to be overwritten or skipped if already in outputdir. 
         Default is False.
     silent : bool
-        Whether messages about the process are to be printed. Default is False.
+        Whether messages about the process are to be printed. Default is False. Runtime will always be printed.
     total_nthread : int
         The total number of CPU threads to be allocated to the pipeline (default is 1). 
     sub_nthread : int
-        The number of CPU threads to be allocated for each subject separately (default is 1). This only affects the volume coregistration stage. 
+        The number of CPU threads to be allocated for each subject separately (default is 1).
     """
         
     #template data is needed
@@ -204,7 +208,7 @@ def scm_all(
     #record duration
     start_time = time.perf_counter()
     
-    #making sure ANTs, sciPy etc. only use evenly available threads per parallel job, then reinitialise at the end
+    #making sure sciPy etc. only use evenly available threads per parallel job, then reinitialise at the end
     if sub_nthread < 1 or total_nthread < 1:
         raise ValueError("total_nthread and sub_nthread must be at least 1.")
     if sub_nthread > total_nthread: #making sure it can be divided
@@ -231,7 +235,8 @@ def scm_all(
                         dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
                         shape_smooth=shape_smooth, metric=metric,
                         metric_smooth=metric_smooth, native_meshes=native_meshes,
-                        overwrite=overwrite, silent=silent, pipeline_steps=pipeline_steps)
+                        max_rot=max_rot, overwrite=overwrite, silent=silent, 
+                        pipeline_steps=pipeline_steps)
         else:
             if not silent:
                 print("cifti_dscalar specified. Processing CIFTI data only")
@@ -397,13 +402,15 @@ def scm_all(
 #For structural data (FreeSurfer, FSL)
 def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
                 dilate_roi, erode_roi, dilation_kernel, erosion_kernel, 
-                shape_smooth, metric, metric_smooth,
-                native_meshes, overwrite, silent, pipeline_steps):
+                shape_smooth, metric, metric_smooth, native_meshes, 
+                max_rot, overwrite, silent, pipeline_steps):
     
     with open(f"{outputdir}/logs/job_{subid}.txt", "w") as f, contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
         try:
             if not silent:
                 print(f"Starting job for {subid}")
+            
+            runtime = time.time()
             
             if pipeline_steps["subseg_getvol"]:
                 subseg_getvol(inputdir=inputdir, outputdir=outputdir, template=template,
@@ -431,8 +438,8 @@ def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
                 mesh_metrics(inputdir=f"{outputdir}/sub_surfaces", outputdir=outputdir,
                             template=template, toolboxdata=toolboxdata, metric=metric,
                             roilabel=roilabel, smooth=metric_smooth,
-                            native_meshes=native_meshes, overwrite=overwrite,
-                            sub_list=subid)
+                            native_meshes=native_meshes, max_rot=max_rot,
+                            overwrite=overwrite, sub_list=subid)
             else: 
                 if not silent:
                     print(f"Skipping mesh_metrics() as per the pipeline_steps argument")
@@ -445,7 +452,11 @@ def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
                     print(f"Skipping merge_all() as per the pipeline_steps argument")
             
             if not silent:
-                print(f"Finished job {subid}")
+                print(f"Finished surface processing for {subid}")
+            
+            runtime=time.time() - runtime
+            print(f"Runtime: {runtime:.3f}")
+            
             return (subid, None)
         except Exception:
             traceback.print_exc(file=f)
