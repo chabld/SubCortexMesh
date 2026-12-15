@@ -876,7 +876,7 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
     box.BuildLocator()
     def extender(start_pt, direction): 
         #max_dist in case the line gets drawn outside by error, in which case it would extend infinitely
-        max_dist=50
+        max_dist=5
         step=0.5
         for i in range(1, int(max_dist / step)): #iterates every new line segment added
             next_pt = start_pt + direction * (i * step)
@@ -885,7 +885,7 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
             if points.GetNumberOfPoints() > 0: #vertices at that point, if there are some then you've reached the mesh 
                 return np.array(points.GetPoint(0)) #return intersection's coordinate
         
-        warnings.warn("The end of the surface was not found when drawing the medial curve. An arbitrary ending (50 mm) will be chosen")
+        warnings.warn("The end of the surface was not found when drawing the medial curve. An arbitrary ending (5 mm) will be chosen")
         return start_pt + direction * max_dist #if it never gets found, will define end as max_dist from start
         
     #define the two end directions 
