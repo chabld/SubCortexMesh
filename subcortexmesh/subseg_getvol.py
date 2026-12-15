@@ -6,11 +6,11 @@
 import os
 import re
 import glob
-import tempfile
 import time
 from typing import Optional, Union, Sequence
 from pathlib import Path
-from subcortexmesh import template_data_fetch
+from subcortexmesh.template_data_fetch import template_data_fetch
+from subcortexmesh.utils import get_lockdir 
 import nibabel as nib
 import numpy as np
                             
@@ -30,10 +30,7 @@ def subseg_getvol(
     "aseg.mgz" for FreeSurfer, and ``*all_fast_firstseg`` for FSL FIRST (plus, if applicable, 
     ``*Cereb_first.nii.gz``). For each subject, subseg_getvol() extracts each subcortical region-of-interest separately. If they don't match, volume axes are reoriented to the matching template's (fsaverage/MNI305 for FreeSurfer, MNI152 for FSL), with no resampling or registration.
     
-    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp 
-    file exists (in tempfile.gettempdir()) to mark them as currently processing. The tmp file 
-    is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove 
-    the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged).
+    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp file exists (in "f{tempfile.gettempdir()}/subcortexmesh_processes/" or "~tmp/subcortexmesh_processes") to mark them as currently processing. The tmp file is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged) or use the clear_scm_tmp() function to clear the folder entirely.
     
     Note for (optional) FSL cerebellar segmentation: the cerebella need to be created inside 
     the same output directory as run_first_all's, naming them ``*R_Cereb_first`` and 
@@ -122,7 +119,7 @@ def subseg_getvol(
         subindex=subindex+1
         
         #unique tmp file to avoid parallel loop conflicts
-        lockdir = os.path.join(tempfile.gettempdir(), "subcortexmesh_processes")
+        lockdir = get_lockdir()
         os.makedirs(lockdir, exist_ok=True)
         fname = os.path.join(lockdir, f"{subid}_isrunning_vol.tmp")
         #if exists already, and tmp file is younger than 1h, skip subject

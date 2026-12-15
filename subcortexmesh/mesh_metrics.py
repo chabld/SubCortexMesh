@@ -11,14 +11,14 @@ import pyvista as pv
 import os
 import re
 import copy
-import tempfile
 import time
 import warnings
 from sklearn.decomposition import PCA
 from scipy.spatial.transform import Rotation
 from typing import Optional, Union, Sequence
 from pathlib import Path
-from subcortexmesh import template_data_fetch
+from subcortexmesh.template_data_fetch import template_data_fetch
+from subcortexmesh.utils import get_lockdir
 
 def mesh_metrics(
     inputdir: Union[str, Path],
@@ -55,10 +55,7 @@ def mesh_metrics(
     and later the projection (plot_projection) in order to check the quality of the medial
     curve and projection for every mesh.
     
-    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp 
-    file exists (in tempfile.gettempdir()) to mark them as currently processing. The tmp file 
-    is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove 
-    the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged). 
+    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp file exists (in "f{tempfile.gettempdir()}/subcortexmesh_processes/" or "~tmp/subcortexmesh_processes") to mark them as currently processing. The tmp file is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged) or use the clear_scm_tmp() function to clear the folder entirely.
     
     Parameters
     ----------
@@ -149,7 +146,7 @@ def mesh_metrics(
         subindex=subindex+1
         
         #unique tmp file to avoid parallel loop conflicts
-        lockdir = os.path.join(tempfile.gettempdir(), "subcortexmesh_processes")
+        lockdir=get_lockdir()
         os.makedirs(lockdir, exist_ok=True)
         fname = os.path.join(lockdir, f"{subid}_isrunning_metrics.tmp")
         #if exists already, and tmp file is younger than 1h, skip subject

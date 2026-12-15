@@ -5,15 +5,14 @@ import os
 import re
 import numpy as np
 import nibabel as nib
-import pandas as pd  
 import vtk
-import tempfile
 import time
 from typing import Optional, Union, Sequence
 from pathlib import Path
 from vtkmodules.util import numpy_support
 import pyvista as pv
-from subcortexmesh import template_data_fetch
+from subcortexmesh.template_data_fetch import template_data_fetch
+from subcortexmesh.utils import get_lockdir
 from subcortexmesh.mesh_metrics import print_stats, print_stats_atlas
 from scipy.ndimage import distance_transform_edt, binary_erosion, binary_dilation
 from scipy.spatial import cKDTree
@@ -38,10 +37,7 @@ def cifti_metrics(
     
     This function extracts the ~30k voxel-based subcortical grayordinates, in CIFTI (Connectivity Informatics Technology Initiative) file format, and projects their values to a surface template space. This is done with SCM's fsaverage template surfaces as CIFTI subcortices are also based on the ASeg segmentations. It is compatible with 91k outputs such as that of the Human Connectome Project preprocessing pipeline or pipelines that output cifti such as ASLprep, fMRIprep, XCP-D. It works similarly to mesh_metrics() and creates a surface_metrics_cifti/ output directory, containing surfaces with their CIFTI values (in separate subdirectories per session-,task-,run- and acq- when applicable). It also produces summary statistics, but only in template space as no subject surface is created in this process.
     
-    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp 
-    file exists (in tempfile.gettempdir()) to mark them as currently processing. The tmp file 
-    is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove 
-    the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged). 
+    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp file exists (in "f{tempfile.gettempdir()}/subcortexmesh_processes/" or "~tmp/subcortexmesh_processes") to mark them as currently processing. The tmp file is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged) or use the clear_scm_tmp() function to clear the folder entirely.
     
     Parameters
     ----------
@@ -185,7 +181,7 @@ def cifti_metrics(
                 os.makedirs(subdir_spec, exist_ok=True)
             
             #unique tmp file to avoid parallel loop conflicts
-            lockdir = os.path.join(tempfile.gettempdir(), "subcortexmesh_processes")
+            lockdir=get_lockdir()
             os.makedirs(lockdir, exist_ok=True)
             fname = os.path.join(lockdir, f"{os.path.basename(subdir_spec)}_isrunning_cifti.tmp")
             #if exists already, and tmp file is younger than 1h, skip subject

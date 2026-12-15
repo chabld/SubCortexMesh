@@ -7,12 +7,12 @@ import pandas as pd
 import os
 import re
 import vtk
-import tempfile
 import time
 import warnings
 from typing import Optional, Union, Sequence, Tuple
 from pathlib import Path
-from subcortexmesh import template_data_fetch
+from subcortexmesh.template_data_fetch import template_data_fetch
+from subcortexmesh.utils import get_lockdir
 
 def merge_all(
     inputdir: Union[str, Path],
@@ -32,10 +32,7 @@ def merge_all(
     will add the missing subcortices with empty NaN values instead of the metrics. The 
     merged mesh will be saved along the surface meshes in the directories used as input.
     
-    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp 
-    file exists (in tempfile.gettempdir()) to mark them as currently processing. The tmp file 
-    is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove 
-    the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged). 
+    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp file exists (in "f{tempfile.gettempdir()}/subcortexmesh_processes/" or "~tmp/subcortexmesh_processes") to mark them as currently processing. The tmp file is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged) or use the clear_scm_tmp() function to clear the folder entirely.
     
     Parameters
     ----------
@@ -128,7 +125,7 @@ def merge_all(
         subindex=subindex+1
         
         #unique tmp file to avoid parallel loop conflicts
-        lockdir = os.path.join(tempfile.gettempdir(), "subcortexmesh_processes")
+        lockdir=get_lockdir()
         os.makedirs(lockdir, exist_ok=True)
         fname = os.path.join(lockdir, f"{subid}_isrunning_merge.tmp")
         if os.path.exists(fname): #if exists already, and tmp file is younger than 1h, skip subject

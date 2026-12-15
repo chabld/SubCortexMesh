@@ -12,6 +12,7 @@ from subcortexmesh.merge_tools import merge_all
 from subcortexmesh.cifti_metrics import cifti_metrics
 from subcortexmesh.qc_tools import autoqc_outliers, visual_qc_report
 from subcortexmesh.stat_tools import cohortwide_stats
+from subcortexmesh.utils import get_lockdir
 from tqdm import tqdm
 import time
 import multiprocessing as mp
@@ -74,7 +75,7 @@ def scm_all(
     
     For CIFTI data, which only requires metrics and merging stages of the worklow, the cifti_metrics() and merge_all() functions are run. cifti_metrics() extracts CIFTI subcortical grayordinates and projects their values to the fsaverage surface template space. 
     
-    Parallel processing: scm_all() processes one subject per parallel process, each limited to the number of threads specified in sub_nthread. When scm_all() is run from a script file, the function must be placed after an `if __name__ == "__main__":` which makes sure Python won't raise a RuntimeError about starting new processes before bootstrapping has finished. That is not needed in an interactive session or Jupyter notebook.
+    Parallel processing: scm_all() processes one subject per parallel process, each limited to the number of threads specified in sub_nthread. When scm_all() is run from a script file, the function must be placed after an `if __name__ == "__main__":` which makes sure Python won't raise a RuntimeError about starting new processes before bootstrapping has finished. That is not needed in an interactive session or Jupyter notebook. To avoid conflicts, subjects will be skipped if a "isrunning" tmp file exists (in "f{tempfile.gettempdir()}/subcortexmesh_processes/" or "~tmp/subcortexmesh_processes") to mark them as currently processing. The tmp file is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged) or use the clear_scm_tmp() function to clear the folder entirely.
     
     Parameters
     ----------
@@ -564,10 +565,7 @@ def clear_scm_tmp(
         An optional pattern to only remove tmp files specific to a process instead of all tmp files indiscriminately. This includes : "_vol" (subseg_getvol()), "_surf" (vol2surf()), "_metrics" (mesh_metrics()), "_merge" (merge_all()).
         
     """
-    lockdir = os.path.join(tempfile.gettempdir(), "subcortexmesh_processes")
-    
-    if not os.path.isdir(lockdir):
-        return
+    lockdir = get_lockdir()
     
     for tmpfile in os.listdir(lockdir):
         filepath = os.path.join(lockdir, tmpfile)

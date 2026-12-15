@@ -6,11 +6,11 @@ import numpy as np
 import nibabel as nib
 import re
 import os
-import tempfile
 import time
 import pyvista as pv
 from typing import Union, Sequence, Optional
 from pathlib import Path
+from subcortexmesh.utils import get_lockdir
 
 def vol2surf(
     inputdir: Union[str, Path],
@@ -39,10 +39,7 @@ def vol2surf(
     (plot_volnext2surf), with an interactive slider, in order to check the quality of the 
     rendering of every mesh.
     
-    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp 
-    file exists (in tempfile.gettempdir()) to mark them as currently processing. The tmp file 
-    is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove 
-    the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged). 
+    Parallel processes: to avoid conflicts, subjects will be skipped if a "isrunning" tmp file exists (in "f{tempfile.gettempdir()}/subcortexmesh_processes/" or "~tmp/subcortexmesh_processes") to mark them as currently processing. The tmp file is removed at the end or replaced if 1 hour old. If a process has been interrupted, remove the tmp manually to rerun a subject before the 1 hour (its path is printed when flagged) or use the clear_scm_tmp() function to clear the folder entirely.
     
     Parameters
     ----------
@@ -107,7 +104,7 @@ def vol2surf(
         subindex=subindex+1
         
         #unique tmp file to avoid parallel loop conflicts
-        lockdir = os.path.join(tempfile.gettempdir(), "subcortexmesh_processes")
+        lockdir = get_lockdir()
         os.makedirs(lockdir, exist_ok=True)
         fname = os.path.join(lockdir, f"{subid}_isrunning_surf.tmp")
         #if exists already, and tmp file is younger than 1h, skip subject

@@ -29,6 +29,7 @@ FIXES
 - `scm_all()` no longer overwrite subject logs when generating visual reports after completing parallel processing stages
 - `vol2surf()` pads the volume in case the grid border has been reached to avoid "holes" in the surface.
 - In `mesh_metrics()` When one curve's end fails to reach the mesh (in cases of holes, artefacts), the curve now arbitrarily extends 5 mm (instead of previously 50 mm, which was too much). This helps later standardisation.
+- The "tmp/subcortexmesh_processes" directory created (to prevent overlapping parallel processes) now gets created in the home user directory ('~/tmp') if it happens that the user cannot write temporary files in the system's main tmp/ directory. 
 
 v1.3.0
 --------------
