@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import nibabel as nib
 import tempfile
+import shutil
 from sklearn.decomposition import PCA
 from subcortexmesh.mesh_metrics import extract_medial_curve
 from subcortexmesh import template_data_fetch
@@ -578,7 +579,8 @@ def visual_qc_report(
     rows: int = None,
     overwrite: bool = True,
     silent: bool = False,
-    cifti: bool = False
+    cifti: bool = False,
+    keep_cache: bool = False
     ):
     """Creating a summary visual report of a subject's processing 
     
@@ -651,6 +653,10 @@ def visual_qc_report(
         directory) instead of the structural pipeline's. template and outliers are then 
         ignored, and metric_proj must be the metric name given to cifti_metrics() (e.g. 
         "reho"). Default is False.
+    keep_cache : bool
+        Whether to keep cache subdirectories that were created. If True, it will help 
+        parallel jobs that reuse them across subjects. Not needed for an individual run
+        of the function. Default is False.
     
     Returns
     -------
@@ -764,6 +770,10 @@ def visual_qc_report(
         if not silent:
             print(f"  => Visual report written to {report}")
     
+    #clear cache
+    if keep_cache is False and os.path.exists(os.path.join(figdir, ".template_cache")):
+        shutil.rmtree(os.path.join(figdir, ".template_cache"), ignore_errors=True)
+    
     return written
 
 
@@ -794,11 +804,20 @@ VIEWS = {
 def _voxel_surface(flat_mask, dimensions, spacing, origin, flat_values=None, name=None):
     """Blocky surface of the voxels in the mask (arrays flattened with x varying fastest), 
     with their values as cell data if given."""
+    #control dimensions to mask out unused voxels
+    dims = tuple(dimensions)
+    m = flat_mask.reshape(dims, order="F")
+    idx = np.argwhere(m) 
+    lo, hi = idx.min(0), idx.max(0) + 1
+    sl = tuple(slice(a, b) for a, b in zip(lo, hi))
+    
     spacing = np.array(spacing)
-    grid = pv.ImageData(dimensions=np.array(dimensions) + 1, spacing=spacing, origin=np.array(origin) - spacing / 2)
-    grid.cell_data["in_mask"] = flat_mask.astype(np.uint8)
+    sub = m[sl]
+    grid = pv.ImageData(dimensions=np.array(sub.shape) + 1, spacing=spacing,
+                        origin=np.array(origin) + lo * spacing - spacing / 2)
+    grid.cell_data["in_mask"] = sub.flatten(order="F").astype(np.uint8)
     if flat_values is not None:
-        grid.cell_data[name] = flat_values
+        grid.cell_data[name] = flat_values.reshape(dims, order="F")[sl].flatten(order="F")
     return grid.threshold(0.5, scalars="in_mask").extract_surface(algorithm=None)
 
 #####################################################################################
@@ -822,24 +841,57 @@ def _rigid_procrustes(X, Y, max_rot):
     return R, my - R @ mx
 
 def _alignment_matrix(native, template_mesh, native_curve, template_curve, max_rot):
-    """4x4 matrix: medial-curve Procrustes, then ICP (similarity), as in mesh_metrics()."""
-    s, t_ = _curve_points(native_curve), _curve_points(template_curve)
-    m = min(len(s), len(t_))
-    R, t = _rigid_procrustes(s[:m], t_[:m], max_rot)
-    P = np.eye(4)
-    P[:3, :3], P[:3, 3] = R, t
+    """4x4 matrix: medial-curve Procrustes then ICP (similarity)."""
+    if max_rot is not None:
+        s, t_ = _curve_points(native_curve), _curve_points(template_curve)
+        m = min(len(s), len(t_))
+        R, t = _rigid_procrustes(s[:m], t_[:m], max_rot)
+        P = np.eye(4)
+        P[:3, :3], P[:3, 3] = R, t
+        
+        pre = native.copy()
+        pre.points = np.asarray(pre.points, dtype=np.float64) @ R.T + t
+    else:
+        P = np.eye(4)  #no procrustes step
+        pre=native.copy()
     
-    pre = native.copy()
-    pre.points = np.asarray(pre.points, dtype=np.float64) @ R.T + t
     icp = vtk.vtkIterativeClosestPointTransform()
     icp.SetSource(pre)
     icp.SetTarget(template_mesh)
     icp.GetLandmarkTransform().SetModeToSimilarity()
     icp.SetMaximumNumberOfIterations(50)
+    if max_rot is None:
+        icp.StartByMatchingCentroidsOn()
+    
     icp.Update()
     I = np.array([[icp.GetMatrix().GetElement(i, j) for j in range(4)] for i in range(4)])
     return I @ P
- 
+
+#precomputes template medial curve so it is cached on disk
+def _get_template_curve(inputdir, template, region, mesh_path):
+    """Template mesh and its medial curve. The curve is cached on disk (it only depends on 
+    the template and region), so parallel workers and later runs can reuse it."""
+    cache = os.path.join(inputdir, "figures", ".template_cache")
+    os.makedirs(cache, exist_ok=True)
+    path = os.path.join(cache, f"{template}_{region}.vtk")
+    mesh = pv.read(mesh_path)
+    if os.path.exists(path):
+        return mesh, pv.read(path)
+    template_curve = pv.wrap(extract_medial_curve(mesh, region, n_slices=100))
+    tmp = os.path.join(cache, f"{os.getpid()}.vtk")
+    #safeguard for overwrite across parallel steps
+    try:
+        template_curve.save(tmp)
+        os.rename(tmp, path)       #fails if another worker already published it: fine
+    except OSError:
+        pass
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return mesh, template_curve
+
 def _load_region(inputdir, subid, region, metrics, template, silent):
     """Structural pipeline: volume, subject surface, medial curve and projected metrics.
     The native-space surface, its medial curve and the voxels are aligned in memory to the template mesh (as mesh_metrics() does before projecting), so every panel shares the template's orientation. The saved .vtk files are not modified. None if the region has no volume or surface."""
@@ -850,7 +902,9 @@ def _load_region(inputdir, subid, region, metrics, template, silent):
     metric_dir = f"{inputdir}/surface_metrics/{subid}"
     native_path = f"{metric_dir}/native_space/{region}_native.vtk"
     if not os.path.exists(native_path):
-        if not silent:
+        if os.name == "nt" and len(os.path.abspath(native_path)) >= 260:
+            print(f"  => {region}: file path exceeds Windows' 260-characters limit, shorten the output directory path or move it higher in the file tree.")
+        elif not silent:
             print(f"  => No native-space mesh for {region} ({native_path}), skipped. Run mesh_metrics() with native_meshes=True.")
         return None
     
@@ -866,9 +920,14 @@ def _load_region(inputdir, subid, region, metrics, template, silent):
     
     #find components to avoid plotting stray voxels (normally removed by vol2surf())
     mask = (labels == labels.max()).reshape(image.dimensions, order="F")
-    lab, n = ndimage.label(mask)
+    box = ndimage.find_objects(mask.astype(np.uint8))[0]   #bounding box of the nonzero voxels
+    sub = mask[box]
+    lab, n = ndimage.label(sub)
     if n > 1:
-        mask = lab == (np.argmax(np.bincount(lab.ravel())[1:]) + 1)
+        keep = lab == (np.argmax(np.bincount(lab.ravel())[1:]) + 1)
+        mask = np.zeros_like(mask)
+        mask[box] = keep
+    
     volume = _voxel_surface(mask.flatten(order="F"), image.dimensions, image.spacing, image.origin)
     volume.points = np.asarray(volume.points) @ rotation.T
     volume.clear_data()
@@ -890,10 +949,9 @@ def _load_region(inputdir, subid, region, metrics, template, silent):
     if "max_rot" in native.field_data:
         max_rot = float(native.field_data["max_rot"][0])
     else:
-        max_rot = 45
+        max_rot = None
     
-    template_mesh = pv.read(template_paths[available[0]])
-    template_curve = extract_medial_curve(template_mesh, region, n_slices=100)
+    template_mesh, template_curve = _get_template_curve(inputdir, template, region, template_paths[available[0]])
     M = _alignment_matrix(native, template_mesh, curve, template_curve, max_rot)
     for obj in (native, curve, volume):
         #same transform for surface, curve and voxels so columns 1-4 stay consistent
@@ -901,12 +959,14 @@ def _load_region(inputdir, subid, region, metrics, template, silent):
     
     plain = native.copy()
     plain.clear_data()  #no scalars, for the plain colour panels
+    plain.compute_normals(inplace=True)
     
     #one set of panels per metric, when available on the template surface too
     panels = {}
     for metric in available:
+        tmesh = template_mesh if metric == available[0] else pv.read(template_paths[metric])
         panels[metric] = [(volume, "flat", 0), (plain, "solid", 0), (plain, "ghost", 0),
-                          (native, "metric", 0), (pv.read(template_paths[metric]), "metric", 1)]
+                        (native, "metric", 0), (tmesh, "metric", 1)]
     
     #RAS directions to the meshes' frame
     qform = reader.GetQFormMatrix() or reader.GetSFormMatrix()
@@ -1005,8 +1065,8 @@ def _render_figure(figure_rows, metric, size, color, cmap):
         for c, (mesh, style, group) in enumerate(row):
             plotter.subplot(r, c)
             actor = plotter.add_mesh(mesh, show_edges=False, **styles[style])
-            if style == "ghost":
-                plotter.add_mesh(region["curve"], color="black", line_width=3, render_lines_as_tubes=True)  #medial curve
+            if style == "ghost": #medial curve 
+                plotter.add_mesh(region["curve"], color="black", line_width=3, render_lines_as_tubes=True)
             if bar_mapper is None and style.startswith("metric"):
                 bar_mapper = actor.mapper
             
@@ -1029,7 +1089,7 @@ def _render_figure(figure_rows, metric, size, color, cmap):
     screenshot = plotter.screenshot(return_img=True)
     plotter.close()
     buffer = io.BytesIO()
-    Image.fromarray(np.ascontiguousarray(screenshot[..., :3])).save(buffer, format="WEBP", quality=90, method=6)
+    Image.fromarray(np.ascontiguousarray(screenshot[..., :3])).save(buffer, format="WEBP", quality=90, method=4)
     return buffer.getvalue()
 
 

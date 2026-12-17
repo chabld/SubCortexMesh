@@ -22,7 +22,7 @@ from functools import partial
 import os
 import re
 import pandas as pd
-import tempfile
+import shutil
 
 #####################################################################################
 ########################Whole SubCortexMesh pipeline#################################
@@ -530,7 +530,8 @@ def _visual_report_job(subid, outputdir, template, qc_report_metric_proj,
                                 cmap=qc_report_cmap,
                                 overwrite=overwrite,
                                 silent=silent,
-                                sub_list=newsubid)
+                                sub_list=newsubid,
+                                keep_cache=True)
             else:
                 visual_qc_report(inputdir=outputdir, 
                                 template=template,
@@ -541,8 +542,13 @@ def _visual_report_job(subid, outputdir, template, qc_report_metric_proj,
                                 overwrite=overwrite,
                                 silent=silent,
                                 cifti=True,
-                                sub_list=newsubid)
-                
+                                sub_list=newsubid,
+                                keep_cache=True)
+            
+            #clear cache
+            if os.path.exists(os.path.join(outputdir, "figures", ".template_cache")):
+                shutil.rmtree(os.path.join(outputdir, "figures", ".template_cache"), ignore_errors=True)
+            
             return (subid, None)
         except Exception:
             traceback.print_exc(file=f)
