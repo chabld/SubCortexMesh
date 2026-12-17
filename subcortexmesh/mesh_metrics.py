@@ -873,21 +873,20 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
     box.BuildLocator()
     def extender(start_pt, direction): 
         #max_dist in case the line gets drawn outside by error, in which case it would extend infinitely
+        search_dist=50
         max_dist=5
         step=0.5
-        for i in range(1, int(max_dist / step)): #iterates every new line segment added
+        for i in range(1, int(search_dist / step)): #iterates every new line segment added
             next_pt = start_pt + direction * (i * step)
             points = vtk.vtkPoints() #placeholder for coordinate of the intersection
             box.IntersectWithLine(start_pt, next_pt, points, None) #check if line intersects with box
             if points.GetNumberOfPoints() > 0: #vertices at that point, if there are some then you've reached the mesh 
                 return np.array(points.GetPoint(0)) #return intersection's coordinate
         
-        warnings.warn("The end of the surface was not found when drawing the medial curve. An arbitrary ending (5 mm) will be chosen")
+        warnings.warn(f"The end of the surface was not found when drawing the {base} medial curve. An arbitrary ending ({max_dist} mm) will be chosen")
         return start_pt + direction * max_dist #if it never gets found, will define end as max_dist from start
-        
-    #define the two end directions 
-    ext_start = extender(core[0], -directions)
     
+    #define the two end directions 
     #end location": specially refined for cerebellum and accumbens as too much spread across participants
     if "cerebellum" in base:
         #stop the core at the widest slice in the middle of the structure, then bend down
@@ -908,11 +907,13 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
             ext_end = pts[np.argmax((pts - start_pt) @ directions)]
         else: #line missed the mesh: fall back to the old behaviour
             ext_end = extender(core[-1], directions)
-    
+        
         tail = curved_tail(core[-1], core[-1] - core[-4], ext_end)
+        ext_start = extender(core[0], -directions)
         extended_core = [ext_start] + core + tail + [ext_end]
     elif "accumbens" in base:
-        ext_start = extender(core[0], -directions) #straight along the fixed axis (too much zig zagging)
+        #straight along the fixed axis (too much zig zagging)
+        ext_start = extender(core[0], -directions)
         ext_end = extender(core[-1], directions)
         extended_core = [ext_start] + core + [ext_end]
     else:
