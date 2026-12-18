@@ -181,6 +181,8 @@ def scm_all(
     os.makedirs(outputdir, exist_ok=True)
     
     if sub_list is None:
+        if not os.path.isdir(inputdir):
+            raise FileNotFoundError(f"inputdir does not exist or is not a directory: {inputdir}")
         #list subs (1st depth of inputdir, and only counted as sub folders with the right "sub-xxx" pattern)
         pattern = r'(sub-[\w-]+)'
         sub_list = [f for f in next(os.walk(inputdir))[1] if re.search(pattern, f)]
@@ -439,7 +441,7 @@ def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
                 mesh_metrics(inputdir=f"{outputdir}/sub_surfaces", outputdir=outputdir,
                             template=template, toolboxdata=toolboxdata, metric=metric,
                             roilabel=roilabel, smooth=metric_smooth,
-                            native_meshes=native_meshes, max_rot=max_rot,
+                            native_meshes=native_meshes,
                             overwrite=overwrite, sub_list=subid)
             else: 
                 if not silent:
@@ -530,8 +532,7 @@ def _visual_report_job(subid, outputdir, template, qc_report_metric_proj,
                                 cmap=qc_report_cmap,
                                 overwrite=overwrite,
                                 silent=silent,
-                                sub_list=newsubid,
-                                keep_cache=True)
+                                sub_list=newsubid)
             else:
                 visual_qc_report(inputdir=outputdir, 
                                 template=template,
@@ -542,13 +543,8 @@ def _visual_report_job(subid, outputdir, template, qc_report_metric_proj,
                                 overwrite=overwrite,
                                 silent=silent,
                                 cifti=True,
-                                sub_list=newsubid,
-                                keep_cache=True)
-            
-            #clear cache
-            if os.path.exists(os.path.join(outputdir, "figures", ".template_cache")):
-                shutil.rmtree(os.path.join(outputdir, "figures", ".template_cache"), ignore_errors=True)
-            
+                                sub_list=newsubid)
+             
             return (subid, None)
         except Exception:
             traceback.print_exc(file=f)

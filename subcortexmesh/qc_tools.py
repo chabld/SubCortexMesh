@@ -579,8 +579,7 @@ def visual_qc_report(
     rows: int = None,
     overwrite: bool = True,
     silent: bool = False,
-    cifti: bool = False,
-    keep_cache: bool = False
+    cifti: bool = False
     ):
     """Creating a summary visual report of a subject's processing 
     
@@ -653,10 +652,6 @@ def visual_qc_report(
         directory) instead of the structural pipeline's. template and outliers are then 
         ignored, and metric_proj must be the metric name given to cifti_metrics() (e.g. 
         "reho"). Default is False.
-    keep_cache : bool
-        Whether to keep cache subdirectories that were created. If True, it will help 
-        parallel jobs that reuse them across subjects. Not needed for an individual run
-        of the function. Default is False.
     
     Returns
     -------
@@ -770,10 +765,6 @@ def visual_qc_report(
         if not silent:
             print(f"  => Visual report written to {report}")
     
-    #clear cache
-    if keep_cache is False and os.path.exists(os.path.join(figdir, ".template_cache")):
-        shutil.rmtree(os.path.join(figdir, ".template_cache"), ignore_errors=True)
-    
     return written
 
 
@@ -828,69 +819,17 @@ def _curve_points(poly, n=200):
     pts = np.array([poly.GetPoint(i) for i in range(poly.GetNumberOfPoints())], dtype=np.float64)
     return pts if len(pts) <= n else pts[np.linspace(0, len(pts) - 1, n).round().astype(int)]
 
-def _rigid_procrustes(X, Y, max_rot):
-    """Rotation R and translation t aligning X to Y (no scaling, no mirroring)."""
-    mx, my = X.mean(axis=0), Y.mean(axis=0)
-    U, _, V = np.linalg.svd((X - mx).T @ (Y - my))
-    R = V.T @ U.T
-    if np.linalg.det(R) < 0:
-        V[-1, :] *= -1
-        R = V.T @ U.T
-    if Rotation.from_matrix(R).magnitude() > np.deg2rad(max_rot):
-        R = np.eye(3)
-    return R, my - R @ mx
-
-def _alignment_matrix(native, template_mesh, native_curve, template_curve, max_rot):
-    """4x4 matrix: medial-curve Procrustes then ICP (similarity)."""
-    if max_rot is not None:
-        s, t_ = _curve_points(native_curve), _curve_points(template_curve)
-        m = min(len(s), len(t_))
-        R, t = _rigid_procrustes(s[:m], t_[:m], max_rot)
-        P = np.eye(4)
-        P[:3, :3], P[:3, 3] = R, t
-        
-        pre = native.copy()
-        pre.points = np.asarray(pre.points, dtype=np.float64) @ R.T + t
-    else:
-        P = np.eye(4)  #no procrustes step
-        pre=native.copy()
-    
+def _alignment_matrix(native, template_mesh):
+    """4x4 matrix ICP (similarity)."""
     icp = vtk.vtkIterativeClosestPointTransform()
-    icp.SetSource(pre)
+    icp.SetSource(native)
     icp.SetTarget(template_mesh)
     icp.GetLandmarkTransform().SetModeToSimilarity()
-    icp.SetMaximumNumberOfIterations(50)
-    if max_rot is None:
-        icp.StartByMatchingCentroidsOn()
-    
+    icp.StartByMatchingCentroidsOn()
+    icp.SetMaximumNumberOfIterations(100)
     icp.Update()
-    I = np.array([[icp.GetMatrix().GetElement(i, j) for j in range(4)] for i in range(4)])
-    return I @ P
-
-#precomputes template medial curve so it is cached on disk
-def _get_template_curve(inputdir, template, region, mesh_path):
-    """Template mesh and its medial curve. The curve is cached on disk (it only depends on 
-    the template and region), so parallel workers and later runs can reuse it."""
-    cache = os.path.join(inputdir, "figures", ".template_cache")
-    os.makedirs(cache, exist_ok=True)
-    path = os.path.join(cache, f"{template}_{region}.vtk")
-    mesh = pv.read(mesh_path)
-    if os.path.exists(path):
-        return mesh, pv.read(path)
-    template_curve = pv.wrap(extract_medial_curve(mesh, region, n_slices=100))
-    tmp = os.path.join(cache, f"{os.getpid()}.vtk")
-    #safeguard for overwrite across parallel steps
-    try:
-        template_curve.save(tmp)
-        os.rename(tmp, path)       #fails if another worker already published it: fine
-    except OSError:
-        pass
-    finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-    return mesh, template_curve
+    
+    return np.array([[icp.GetMatrix().GetElement(i, j) for j in range(4)] for i in range(4)])
 
 def _load_region(inputdir, subid, region, metrics, template, silent):
     """Structural pipeline: volume, subject surface, medial curve and projected metrics.
@@ -945,14 +884,8 @@ def _load_region(inputdir, subid, region, metrics, template, silent):
             print(f"  => given metrics not found in native space {region}. Use the native_meshes=True argument when generating the surface_metrics/ directory.")
         return None
     
-    #retrieve max_rot information as stored by mesh_metrics
-    if "max_rot" in native.field_data:
-        max_rot = float(native.field_data["max_rot"][0])
-    else:
-        max_rot = None
-    
-    template_mesh, template_curve = _get_template_curve(inputdir, template, region, template_paths[available[0]])
-    M = _alignment_matrix(native, template_mesh, curve, template_curve, max_rot)
+    template_mesh = pv.read(template_paths[available[0]])
+    M = _alignment_matrix(native, template_mesh)
     for obj in (native, curve, volume):
         #same transform for surface, curve and voxels so columns 1-4 stay consistent
         obj.points = np.asarray(obj.points, dtype=np.float64) @ M[:3, :3].T + M[:3, 3]

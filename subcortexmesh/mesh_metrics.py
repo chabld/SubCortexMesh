@@ -14,7 +14,7 @@ import copy
 import time
 import warnings
 from sklearn.decomposition import PCA
-from scipy.spatial.transform import Rotation
+from scipy.ndimage import gaussian_filter1d
 from typing import Optional, Union, Sequence
 from pathlib import Path
 from subcortexmesh.template_data_fetch import template_data_fetch
@@ -29,7 +29,6 @@ def mesh_metrics(
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
                                        'left-pallidum', 'right-pallidum', 'left-putamen', 'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala', 'right-amygdala', 'left-hippocampus','right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', 'brain-stem'],
     smooth: tuple[int, int, int] = (0, 5, 5),
-    max_rot: Optional[int] = 45,
     plot_medial_curve: bool = False,
     plot_projection: bool = False,
     native_meshes: bool = False,
@@ -43,11 +42,11 @@ def mesh_metrics(
     surface objects outputted in "sub_surfaces", via the following steps:
     
     - It renders medial curves, i.e. singular lines spanning the "core" of the meshes, between its two polar axes (estimated with principal component analysis)
-    - The medial curve is used to align the subject mesh to the template mesh 
-    - Thickness is measured as each surface vertex's distance from the curve (i.e., the radial distance between the surface and the center of the mesh)
+    - Thickness is measured as each surface vertex's distance from the curve (i.e., the radial distance between the surface and the center of the mesh). By default, no Gaussian smoothing is applied as it is sufficiently smooth for cluster formation.
     - Surface area is measured as the sum of the area of all triangles a given  vertex belongs to, divided by 3. By default, a Gaussian (FWHM=5) smoothing is applied. 
     - Curvature is the mean curvature from vtkCurvatures, which indicates how bent is the surface at a each vertex, with higher mean curvature meaning more concave surface and lower convex. By default, a Gaussian (FWHM=5) smoothing is applied. 
     - Optional (native_meshes, disabled by default): meshes with their thickness and surface area scalar values can be saved in native subject space, before projection.
+    - The subject mesh is aligned to the template mesh using VTK’s  iterative closest points algorithm with first alignment of centroids, then rotation, translation and isotropic scaling; the later scaling preserves the proportions and individual features of the shape
     - Metric values, separately, are "projected" on an empty template mesh via a nearest neighbour approach (i.e., each vertex in the template mesh is assigned the metric value of the closest vertex in the subject mesh)
     - Meshes with their thickness and surface area scalar values can be saved in template space.
     
@@ -84,9 +83,6 @@ def mesh_metrics(
         In the following order: thickness, surface area, curvature. There should be 
         always three floats corresponding to that order, even if some metrics are not 
         selected in the "metric" argument.
-    max_rot : int, optional
-        The maximum rotation of the subject-to-template mesh alignment. Reducing or 
-        increasing it may help refine failed standardisations. Default is 45 degrees.
     plot_medial_curve: bool
         Whether to plot the mesh and its computed medial curve. Default is False.
     plot_projection: bool
@@ -395,13 +391,6 @@ def mesh_metrics(
                             print(f"   Saving subject-space mesh to {subid}/native_space/...")
                         os.makedirs(f"{subdir}/native_space/", exist_ok=True)
                         
-                        #save maximum rotation metadata so it can be reused by the visual report
-                        #the visual report realigns for the sake of visual correspondance
-                        arr = vtk.vtkFloatArray()
-                        arr.SetName("max_rot")
-                        arr.InsertNextValue(float(max_rot))
-                        subject_mesh.GetFieldData().AddArray(arr)
-                        
                         #guarantee overwriting
                         out_path=f"{subdir}/native_space/{base.lower()}_native.vtk"
                         if os.path.exists(out_path):
@@ -430,104 +419,21 @@ def mesh_metrics(
                     if not silent: 
                         print(f"   Alignment to {template} template...")
                     
-                    #prepare the template's mesh and curve
+                    #prepare the template's mesh
                     template_mesh = load_mesh(f"{toolboxdata}/template_data/{template}/surfaces/{meshfile}")
                     template_mesh = rotator(template_mesh, template)
-                    template_medial_curve = extract_medial_curve(template_mesh, base, n_slices=100)
                     
-                    #function to get vertices to np coordinate arrays (N rows * 3 (xyz) columns)
-                    def pts_to_array(polydata):
-                        points = polydata.GetPoints()
-                        return np.array([points.GetPoint(i) for i in range(points.GetNumberOfPoints())], dtype=np.float64)
-                    
-                    #reduce curve points to equal count
-                    #function to reduce number of points in the curve for stability/speed (a maximum of 200 works well)
-                    def uniform_subsample(points):
-                        if len(points) <= 200:
-                            return points
-                            
-                        idx = np.linspace(0, len(points) - 1, 200).round().astype(int) #evenly spaced along curve
-                        return points[idx]
-                    
-                    #custom procrustres function (no scaling)
-                    #aligns subject curve's coordinates without resizing to the template's curve coordinates
-                    def rigid_procrustes(X, Y, max_rot):
-                        #each curve imported as array (here X is subject, Y is template)
-                        X = np.asarray(X, dtype=np.float64) 
-                        Y = np.asarray(Y, dtype=np.float64)
-                        #mean centring all coordinate values along the origin to facilitate rotation
-                        mx = X.mean(axis=0)
-                        my = Y.mean(axis=0) #means of x,y,z coordinates
-                        Xc = X - mx
-                        Yc = Y - my
-                        
-                        #solving the "procrustes problem" with alignment only
-                        #basically, it finds an optimal orthogonal matrix with the best rotation of xyz required to align X's points to Y's 
-                        cov_matrix = Xc.T @ Yc #gets dot product (covariance) between each possible pair of axes across points (3x3 matrix)
-                        U, _, V = np.linalg.svd(cov_matrix) #Singular Value Decomposition (SVD)
-                        #SVD basically gets rotation/reflection (across objects X-to-Y for matrix U, Y-to-X for matrix V) based on cov matrix
-                        R = V.T @ U.T #the best rotation according to the procrustes solution
-                        
-                        #check if the matrix' determinant is -1: if so, means the points were mirrored to fit, but we want to preserve hemispheric "orientation", so signs are flipped back if that happens
-                        if np.linalg.det(R) < 0:
-                            V[-1, :] *= -1
-                            R = V.T @ U.T 
-                        
-                        #limit rotation so it does not flip completely
-                        rot = Rotation.from_matrix(R)
-                        if rot.magnitude() > np.deg2rad(max_rot):  #limit rotation to 45 degrees radians
-                            R = np.eye(3) #no rotation
-                        
-                        #get translation vector needed to shift rotated X so its points align with Y's
-                        #while X is rotated optimally along the same axis, we also want it in the same space (without offset)
-                        #basically the difference between template's centroids and subject's centroids along axis
-                        t = my - R @ mx 
-                        return R, t
-                    
-                    def align_subject_by_curve(subject_mesh, template_mesh,
-                                                subject_medial_curve, template_medial_curve,
-                                                max_rot):
-                        #get curves
-                        subj_curv = uniform_subsample(pts_to_array(subject_medial_curve))
-                        tmpl_curv = uniform_subsample(pts_to_array(template_medial_curve))
-                        #pad or truncate minimally if one curve smaller than 200
-                        m = min(len(subj_curv), len(tmpl_curv))
-                        subj_curv, tmpl_curv = subj_curv[:m], tmpl_curv[:m]
-                        
-                        #estimate rigid transform from curves
-                        R, t = rigid_procrustes(subj_curv, tmpl_curv, max_rot)
-                        
-                        #apply obtained rotation/shift transforms the subject's points
-                        subj_aligned = vtk.vtkPolyData()
-                        subj_aligned.DeepCopy(subject_mesh)
-                        V = pts_to_array(subj_aligned)
-                        V_aligned = (R @ V.T).T + t #applies optimal rotation R, and shift t to its coordinates
-                        
-                        #convert array back to VTK polydata points
-                        vtk_pts = vtk.vtkPoints()
-                        vtk_pts.SetNumberOfPoints(len(V_aligned))
-                        for i, p in enumerate(V_aligned):
-                            vtk_pts.SetPoint(i, float(p[0]), float(p[1]), float(p[2]))
-                        subj_aligned.SetPoints(vtk_pts)
-                        subj_aligned.Modified()
-                        
-                        return subj_aligned, R, t
-                    
-                    aligned_subject_mesh, R, t = align_subject_by_curve(
-                        subject_mesh, template_mesh,
-                        subject_medial_curve, template_medial_curve,
-                        max_rot)
-                    
-                    #additional alignment of subject mesh to template mesh at the vertex level 
+                    #alignment of subject mesh to template mesh at the vertex level 
                     #for optimisation (Iterative Closest Point)
                     icp = vtk.vtkIterativeClosestPointTransform()
-                    icp.SetSource(aligned_subject_mesh)
+                    icp.SetSource(subject_mesh)
                     icp.SetTarget(template_mesh)
-                    icp.GetLandmarkTransform().SetModeToSimilarity()
-                    icp.SetMaximumNumberOfIterations(50)
+                    icp.GetLandmarkTransform().SetModeToSimilarity() #scaling only but no deformation
+                    icp.StartByMatchingCentroidsOn()
+                    icp.SetMaximumNumberOfIterations(100)
                     icp.Update()
                     transform_filter = vtk.vtkTransformPolyDataFilter()
-                    transform_filter.SetInputData(aligned_subject_mesh)
+                    transform_filter.SetInputData(subject_mesh)
                     transform_filter.SetTransform(icp)
                     transform_filter.Update()
                     aligned_subject_mesh = transform_filter.GetOutput()
@@ -678,8 +584,10 @@ def rotator(mesh, template):
         tf.SetInputData(mesh)
         tf.Update()
         return tf.GetOutput()
-    else:
+    elif template.lower() == 'fsaverage':
         return mesh
+    else:
+        raise ValueError(f"Unknown template '{template}'")
 
 ###################################################################
 ###################################################################
@@ -816,10 +724,10 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
     #for more vertical structure, the ends are more straight forward ("inferior"-"superior" ends)
     #also using this directionality for amygdala as too ambiguous (risk of medial curve being horizontal instead of vertical)
     if ("cerebellum" in base) or ("brain-stem" in base) or ("amygdala" in base):
-        #We pick the idx closest to the average 2% lowest Y and 2% highest Y of the vertices
+        #We pick the idx closest to the average 5% lowest Y and 5% highest Y of the vertices
         #This prevents a non representative sharp vertex from becoming the target
         order = np.argsort(points[:, 1])
-        k = max(5, int(0.02 * len(points))) # ~2% of vertices at each end
+        k = max(5, int(0.05 * len(points))) # ~5% of vertices at each end
         superior_point = points[order[:k]].mean(axis=0)
         inferior_point = points[order[-k:]].mean(axis=0)
         # axis vector from superior to inferior
@@ -853,28 +761,37 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
             radii.append(np.linalg.norm(pts - centroid, axis=1).max()) #record how wide this slice is
     
     #extra filtering of the medial curve (cerebellum handled later for ROI-specific constraints)
-    from scipy.ndimage import gaussian_filter1d
     if "cerebellum" not in base:
         centroids = list(gaussian_filter1d(np.array(centroids), sigma=3, axis=0, mode="nearest"))
     
     #FLATTENING OF AXIS ENDS
-    #does not apply for cerebellum, see above chunk
     #because the ends are usually differently shaped (not clear cut cylinder), 
-    #the slicing tends to go sideways at the ends of the curve, so we stop "drawing" after 80% of the 
-    #curve is complete, the last 10% will be assumed to be going straight along the same "core" direction. 
-    #It's an assumption but it works well for the tested subcortices
-    #get "core" 80% of the medial curve
-    trim = 0.25 if "accumbens" in base else 0.1  #accumbens get 25% of each end as dodgier ends
-    core = centroids[int(len(centroids) * trim):int(len(centroids) * (1 - trim))]
+    #the slicing can go sideways at the ends of the curve, so we stop "drawing" after the core part of the 
+    #curve is complete, the going straight along the core direction to stabilise the curve.
+    #region-specific % each end, to help for ROIs with shakier ends
+    if "accumbens" in base:
+        trim_lo, trim_hi = 0.25, 0.25
+    elif "hippocampus" in base:
+        trim_lo, trim_hi = 0.22, 0.22
+    elif "caudate" in base or "thalamus" in base:
+        trim_lo, trim_hi = 0.15, 0.15
+    else:
+        trim_lo, trim_hi = 0.1, 0.1
     
-    #Will extend each end (remaining 10% tails) in a straight line until centroids intersect with mesh
+    n = len(centroids)
+    core = centroids[int(n * trim_lo):int(n * (1 - trim_hi))]
+    
+    #Will extend each end (remaining % tails) in a straight line until centroids intersect with mesh
     box = vtk.vtkOBBTree() #make a "oriented bounding box" that will be used to detect when line reach boundary
     box.SetDataSet(mesh)
     box.BuildLocator()
     def extender(start_pt, direction): 
         #max_dist in case the line gets drawn outside by error, in which case it would extend infinitely
+        #fallback and search distance dynamically adapted to how much was trimmed
+        axis_len = max_val - min_val
+        trimmed_len =  (trim_hi + trim_lo) / 2 * axis_len
         search_dist=50
-        max_dist=5
+        max_dist=trimmed_len
         step=0.5
         for i in range(1, int(search_dist / step)): #iterates every new line segment added
             next_pt = start_pt + direction * (i * step)
@@ -894,6 +811,7 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
         lo, hi = int(len(centroids) * 0.4), int(len(centroids) * 0.6) #40-60% of the curve, half way of the cerebellum being where the widest slices sit
         widest = lo + int(np.argmax(radii[lo:hi]))
         core = centroids[int(len(centroids) * 0.1):widest + 1]
+        core = list(gaussian_filter1d(np.array(core), sigma=3, axis=0, mode="nearest"))
         #makes sure it crosses through for the cavity inner surfaces to the true outer end destination
         start_pt=core[-1]
         max_dist=200
@@ -946,7 +864,7 @@ def extract_medial_curve(mesh, base, n_slices=100, n_points=25, curved_ends=True
     #smooth curve
     spline_source = vtk.vtkParametricFunctionSource()
     spline_source.SetParametricFunction(parametric_spline)
-    spline_source.SetUResolution(n_points)  #N subdivisions
+    spline_source.SetUResolution(n_slices) #N subdivisions
     spline_source.Update()
     
     core_poly = spline_source.GetOutput()
