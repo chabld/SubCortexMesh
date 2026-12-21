@@ -103,7 +103,7 @@ def scm_all(
         is assumed to be the user's home directory (pathlib's Path.home()). Users will 
         be prompted to download it if not found.
     pipeline_steps: dict[str, bool], optional
-        Dictionary specifying which processing stages to run among the steps described above. Default is True for all stages. To disable one or a few stage, users only need to set them to False (e.g. `pipeline_steps = {"mesh_metrics": False, "visual_qc_report": False}`) and the rest will be assumed True. "cifti_metrics" is ignored if only a FreeSurfer/FSL FIRST output is given and the same goes for "subseg_getvol" and "vol2surf" if only CIFTI output is given.
+        Dictionary specifying which processing stages to run among the steps described above. Default is True for all stages. To disable one or a few stage, users only need to set them to False (e.g. `pipeline_steps = {"mesh_metrics": False, "visual_qc_report": False}`) and the rest will be assumed True. "cifti_metrics" is ignored if only a FreeSurfer/FSL FIRST output is given and the same goes for "subseg_getvol" and "vol2surf" if only CIFTI output is given. The default is {"subseg_getvol": True, "vol2surf": True, "mesh_metrics": True, "cifti_metrics": True, "merge_all": True, "cohortwide_stats": True, "autoqc_outliers": True, "visual_qc_report": True}.
     roilabel : str, Sequence
         The name(s) of the region(s)-of-interest to be computed as strings. Default is all
         subcortices across all segmentation templates: 'left-cerebellum-cortex', 'right-cerebellum-cortex', 'left-pallidum', 'right-pallidum', 'left-putamen', 
@@ -199,7 +199,7 @@ def scm_all(
     
     #Define pipeline stages do be run. Detects if user specified one to False
     default_steps = {"subseg_getvol": True, "vol2surf": True, "mesh_metrics": True,
-    "cifti_metrics": True, "merge_all": True, "autoqc_outliers": True, "visual_qc_report": True}
+    "cifti_metrics": True, "merge_all": True, "cohortwide_stats": True, "autoqc_outliers": True, "visual_qc_report": True}
     if pipeline_steps is not None:
         default_steps.update(pipeline_steps)
 
@@ -298,7 +298,7 @@ def scm_all(
     ####################################   
     #############stat summary###########
     
-    if pipeline_steps["mesh_metrics"] or pipeline_steps["cifti_metrics"]:
+    if pipeline_steps["cohortwide_stats"]:
         #prepare folder
         os.makedirs(f"{outputdir}/stats/", exist_ok=True)
         
