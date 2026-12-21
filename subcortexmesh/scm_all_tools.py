@@ -36,6 +36,7 @@ def scm_all(
     pipeline_steps: Optional[dict[str, bool]] = None,
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
                                 'left-pallidum', 'right-pallidum', 'left-putamen', 'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala', 'right-amygdala', 'left-hippocampus','right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', 'brain-stem'],
+    resample: bool = False,
     dilate_roi: bool = True,
     erode_roi: bool = True,
     dilation_kernel: Sequence[int] = [5,5,5],
@@ -66,7 +67,7 @@ def scm_all(
     
     scm_all() runs the following steps (wrapping key functions, please find their respective documentations for more details):
     
-    1. Extracting subcortical volumes (subseg_getvol() function): each subcortical volume from the base segmentation (e.g., aseg.mgz or *all_fast_firstseg.nii.gz) extracted separately. 
+    1. Extracting subcortical volumes (subseg_getvol() function): each subcortical volume from the base segmentation (e.g., aseg.mgz or *all_fast_firstseg.nii.gz) extracted separately, reoriented to the templates' axes and optionally resampled to the 1mm template voxel size.
     2. Converting volumes to surfaces (vol2surf() function): volumes are converted to surface. This includes pre-conversion dilation/erosion of the volume and smoothing of the surface.
     3. Computing surface-based metrics (mesh_metrics() function): extracts thickness, curvature and surface area metrics from the subcortical surfaces outputted, and projects the metrics in template space.  
     4. Merging all surfaces (merge_all() function): creates a new mesh merging all subcortical meshes outputted by mesh_metrics() in their corresponding template, for available metrics separately.
@@ -107,6 +108,8 @@ def scm_all(
         The name(s) of the region(s)-of-interest to be computed as strings. Default is all
         subcortices across all segmentation templates: 'left-cerebellum-cortex', 'right-cerebellum-cortex', 'left-pallidum', 'right-pallidum', 'left-putamen', 
         'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala',  'right-amygdala', 'left-hippocampus', 'right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', and 'brain-stem'.
+    resample: bool
+        Whether to resample the raw volumes to the MNI template voxel size if it differs (1mm³, MNI152 for FSL FIRST outputs, MNI 305 for FreeSurfer outputs). Default is True. This matters for the surface area metric which is tied to voxel size.
     dilate_roi : bool
         Uses vtkImageDilateErode3D to slightly dilate the volume before conversion, 
         which helps unify sparse voxels and produce smooth vertices. Default is True.
@@ -234,7 +237,8 @@ def scm_all(
         if cifti_dscalar is None:
             job = partial(_struct_job, inputdir=inputdir, outputdir=outputdir,
                         template=template, toolboxdata=toolboxdata,
-                        roilabel=roilabel, dilate_roi=dilate_roi, erode_roi=erode_roi,
+                        roilabel=roilabel, resample=resample,
+                        dilate_roi=dilate_roi, erode_roi=erode_roi,
                         dilation_kernel=dilation_kernel, erosion_kernel=erosion_kernel,
                         shape_smooth=shape_smooth, metric=metric,
                         metric_smooth=metric_smooth, native_meshes=native_meshes,
@@ -320,6 +324,7 @@ def scm_all(
     if pipeline_steps["autoqc_outliers"]:
         if not silent:
             print("Identifying outliers for each subject and region...")
+            print(f"[Criteria: Minimum N outlying features = {qc_outlier_threshold}; SD ± {qc_n_sd}]")
         sub_surf = f"{outputdir}/sub_surfaces/" #only exists if vol2surf ran at all
         if cifti_dscalar is None and os.path.isdir(sub_surf):
             flag_df=autoqc_outliers(inputdir=f"{outputdir}/sub_surfaces/",
@@ -331,7 +336,7 @@ def scm_all(
                     flagged_structures = [c for c in flag_df.columns if flag_df.loc[subid, c] >= qc_outlier_threshold]
                     if not flagged_structures:
                         continue
-                    print(f"Outlier detected for {subid}: {flagged_structures}")
+                    print(f"Outlier(s) detected for {subid}: {flagged_structures}")
     else:
         if not silent:
             print(f"Skipping autoqc_outliers() as per the pipeline_steps argument")
@@ -404,7 +409,7 @@ def scm_all(
 
 #For structural data (FreeSurfer, FSL)
 def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
-                dilate_roi, erode_roi, dilation_kernel, erosion_kernel, 
+                resample, dilate_roi, erode_roi, dilation_kernel, erosion_kernel, 
                 shape_smooth, metric, metric_smooth, native_meshes, 
                 max_rot, overwrite, silent, pipeline_steps):
     
@@ -417,7 +422,7 @@ def _struct_job(subid, inputdir, outputdir, template, toolboxdata, roilabel,
             
             if pipeline_steps["subseg_getvol"]:
                 subseg_getvol(inputdir=inputdir, outputdir=outputdir, template=template,
-                            toolboxdata=toolboxdata, overwrite=overwrite,
+                            resample=resample, toolboxdata=toolboxdata, overwrite=overwrite,
                             sub_list=subid)
             else: 
                 if not silent:

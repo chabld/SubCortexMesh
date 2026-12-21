@@ -7,21 +7,23 @@ import os
 import re
 import glob
 import time
+from nibabel.processing import resample_to_output
 from typing import Optional, Union, Sequence
 from pathlib import Path
 from subcortexmesh.template_data_fetch import template_data_fetch
 from subcortexmesh.utils import get_lockdir 
 import nibabel as nib
 import numpy as np
-                            
+
 def subseg_getvol(
     inputdir: Union[str, Path],
     outputdir: Union[str, Path],
     template: str,
+    resample: bool = False,
     toolboxdata: Optional[Union[str, Path]] = None,
     overwrite: bool = True,
     silent: bool = False,
-    sub_list: Optional[Sequence[str]] = None
+    sub_list: Optional[Sequence[str]] = None,
     ):
     """Extracting subcortical volumes from a cohort's subcortical volumes
     
@@ -59,6 +61,8 @@ def subseg_getvol(
     template: str
         The name of the template the surfaces are supposed to be matching to. For FreeSurfer
         outputs, it is 'fsaverage'. For FSL FIRST, it is 'fslfirst'.
+    resample: bool
+        Whether to resample the volumes to the MNI template voxel size if it differs (1mm³, MNI152 for FSL FIRST outputs, MNI 305 for FreeSurfer outputs). Default is True. This matters for the surface area metric which is tied to voxel size.
     toolboxdata : str, Path, optional
         The path of the "subcortexmesh_data" package data directory. The default path 
         is assumed to be the user's home directory (pathlib's Path.home()). Users will 
@@ -78,7 +82,8 @@ def subseg_getvol(
     tmpl_path = (f"{toolboxdata}/template_data/fsaverage/T1.mgz" if template == 'fsaverage'
                 else f"{toolboxdata}/template_data/fslfirst/MNI152_T1_1mm_brain.nii.gz")
     tmpl_ornt = nib.io_orientation(nib.load(tmpl_path).affine)
-    tmpl_codes = nib.aff2axcodes(nib.load(tmpl_path).affine)
+    tmpl_codes = nib.aff2axcodes(nib.load(tmpl_path).affine) #axis direction codes
+    tmpl_zooms = nib.load(tmpl_path).header.get_zooms()[:3] #voxel size
     
     #file labelling norm 
     if template=='fsaverage':
@@ -215,6 +220,15 @@ def subseg_getvol(
             print(f"  => {newsubid}: reorienting {nib.aff2axcodes(niivol.affine)} -> {tmpl_codes}")
         
         niivol = niivol.as_reoriented(ornt)
+        
+        #resample volume if resample is True and voxel size differs from 1x1x1mm
+        zooms = niivol.header.get_zooms()[:3]
+        if not np.allclose(zooms, tmpl_zooms, atol=0.01):
+            if resample:
+                if not silent:
+                    print(f" => {newsubid}: voxel size {tuple(round(float(z), 2) for z in zooms)} differs from the {template} template {tuple(round(float(z), 2) for z in tmpl_zooms)}; resampling (nearest-neighbour).")
+                
+                niivol = resample_to_output(niivol, voxel_sizes=tmpl_zooms, order=0)
         
         seg_data = np.asarray(niivol.dataobj)  
         present_indices = set(np.unique(seg_data).astype(int))  #indices actually present
