@@ -261,8 +261,6 @@ def subseg_getvol(
                     if not silent: 
                         print(f"  => Extracting {label} ...")
                     
-                    #Nibabel is much faster than freesurfer commands (which require mgz to nii
-                    #conversions)
                     roi_data = np.where(seg_data == index, index, 0)
                     nib.save(nib.Nifti1Image(roi_data, niivol.affine, niivol.header),
                             f"{outputdir}/sub_volumes/{newsubid}/{label}.nii.gz")

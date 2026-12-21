@@ -37,13 +37,14 @@ def surf_qcplot(
     outline_color_map: Optional[str] = "tab20",
     roilabel: Union[str, Sequence[str]] = ['left-cerebellum-cortex', 'right-cerebellum-cortex', 
                                     'left-pallidum', 'right-pallidum', 'left-putamen', 'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala', 'right-amygdala', 'left-hippocampus','right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', 'brain-stem'],
-    default_mesh: int = 5
+    default_mesh: int = 5,
+    default_slices: Optional[Sequence[int]] = None
     ):
     """Plotting subject surface boundaries on top of matching volume
     
     This function function will plot all surfaces generated with vol2surf() for a given subject (normally stored in "sub_surfaces/sub-[id]/") and plot their boundaries on top of a selected subject .nii volume the surfaces are based on (e.g., "[FREESURFER_SUBJECTS_DIR]/[sub-ID]/mri/T1.mgz" (or any similar volume in subject space).   
     
-    Note that as per subseg_getvol(), individual regions-of-interest (ROIs) will have been inflated and smoothed by default to minimise graphical artefacts, which will naturally be reflected in the plot: regions will appear with slightly wider boundaries than their original anatomy. Another logical result is that ROI boundaries will appear overlapping, but since the surfaces are processed by SubCortexMesh entirely separately, this has no effect on the metrics values (ROIs overlapping here cannot be mixed up in their calculation by mesh_metrics() or merge_all()).
+    Note that as per subseg_getvol(), individual regions-of-interest (ROIs) will have been dilated/eroded and smoothed by default to minimise graphical artefacts, which will naturally be reflected in the plot: regions will appear with slightly wider boundaries than their original anatomy and ROI boundaries will appear overlapping. Surfaces are processed by SubCortexMesh entirely separately, so the overlap has no effect on the metrics values.
     
     Parameters
     ----------
@@ -69,8 +70,24 @@ def surf_qcplot(
         'right-putamen', 'left-thalamus', 'right-thalamus','left-amygdala',  'right-amygdala', 'left-hippocampus', 'right-hippocampus', 'left-accumbens-area','right-accumbens-area','left-caudate', 'right-caudate', 'left-ventraldc', 'right-ventraldc', and 'brain-stem'.
         Users can also omit the hemispheres to include both sides of a given ROI.
     default_mesh : int
-        The index number corresponding to the region-of-interest to by plotted
+        The index number corresponding to the region-of-interest to be plotted
         by default. 5 (left-hippocampus, for fsaverage) is the default.
+        fsaverage labels: 0 (brain-stem), 1 (left-accumbens-area),
+        2 (left-amygdala), 3 (left-caudate), 4 (left-cerebellum-cortex),
+        5 (left-hippocampus), 6 (left-pallidum), 7 (left-putamen),
+        8 (left-thalamus), 9 (left-ventraldc), 10 (right-accumbens-area),
+        11 (right-amygdala), 12 (right-caudate), 13 (right-cerebellum-cortex),
+        14 (right-hippocampus), 15 (right-pallidum), 16 (right-putamen),
+        17 (right-thalamus), 18 (right-ventraldc).
+        FSLFIRST labels: 0 (brain-stem), 1 (left-accumbens-area),
+        2 (left-amygdala), 3 (left-caudate), 4 (left-cerebellum-cortex),
+        5 (left-hippocampus), 6 (left-pallidum), 7 (left-putamen),
+        8 (left-thalamus), 9 (right-accumbens-area), 10 (right-amygdala),
+        11 (right-caudate), 12 (right-cerebellum-cortex),
+        13 (right-hippocampus), 14 (right-pallidum), 15 (right-putamen),
+        16 (right-thalamus).
+    default_slices : int, Sequence, optional
+        The slice numbers to be plotted by default for each view (sagittal, axial coronal). Default is automatically estimated middle slice.
     """
     
     ###################################################################
@@ -92,9 +109,17 @@ def surf_qcplot(
     vol_reader = vtk.vtkNIFTIImageReader()
     
     #Load volume (original if no reorientation needed, temporary reoriented if needed)
-    if already_aligned:
-        vol_reader.SetFileName(volpath)
-        vol_reader.Update()
+    if already_aligned: 
+        #make a temporary nii for .mgz or mgh
+        if str(volpath).lower().endswith((".mgz", ".mgh")):
+            with tempfile.TemporaryDirectory() as tmp:
+                volpathnii = os.path.join(tmp, "volume.nii")
+                nib.save(niivol, volpathnii)
+                vol_reader.SetFileName(volpathnii)
+                vol_reader.Update()
+        else:
+            vol_reader.SetFileName(str(volpath))
+            vol_reader.Update()
     else:
         print(f"Reorienting {nib.aff2axcodes(niivol.affine)} -> {tmpl_codes}")
         niivol = niivol.as_reoriented(ornt) #permute/flip only: no resampling, no registration
@@ -102,7 +127,7 @@ def surf_qcplot(
             reoriented = os.path.join(tmp, "reoriented.nii") 
             nib.save(niivol, reoriented)
             vol_reader.SetFileName(reoriented)
-            vol_reader.Update()  
+            vol_reader.Update()
     
     vol = pv.wrap(vol_reader.GetOutput())
     
@@ -164,7 +189,15 @@ def surf_qcplot(
     ax_cor = fig.add_subplot(2, 2, 3)   # bottom-left
     axes = {'sag': ax_sag, 'ax': ax_ax, 'cor': ax_cor}
     #base slice values, will change across slider
-    x_mid, y_mid, z_mid  = ((sag_lo + sag_hi) // 2, (ax_lo  + ax_hi) // 2, (cor_lo + cor_hi) // 2) #middle slices
+    if default_slices is None:
+        x_mid, y_mid, z_mid  = ((sag_lo + sag_hi) // 2, (ax_lo  + ax_hi) // 2, (cor_lo + cor_hi) // 2) #middle slices
+    else:
+        if len(default_slices) != 3:
+            raise ValueError("default_slices must contain 3 numbers (sagittal, axial, coronal).")
+        x_mid, y_mid, z_mid = [min(max(int(s), lo), hi) #kept within the slider range
+                               for s, lo, hi in zip(default_slices,
+                                                    (sag_lo, ax_lo, cor_lo),
+                                                    (sag_hi, ax_hi, cor_hi))]
     slice_idx = {'sag':x_mid, 'ax':y_mid, 'cor':z_mid}
     #default rotation angle, will change at every click
     current_rotation = {'sag':1, 'ax':2, 'cor':2} 
