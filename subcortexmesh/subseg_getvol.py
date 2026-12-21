@@ -226,7 +226,7 @@ def subseg_getvol(
         if not np.allclose(zooms, tmpl_zooms, atol=0.01):
             if resample:
                 if not silent:
-                    print(f" => {newsubid}: voxel size {tuple(round(float(z), 2) for z in zooms)} differs from the {template} template {tuple(round(float(z), 2) for z in tmpl_zooms)}; resampling (nearest-neighbour).")
+                    print(f"  => {newsubid}: voxel size {tuple(round(float(z), 2) for z in zooms)} differs from the {template} template {tuple(round(float(z), 2) for z in tmpl_zooms)}; resampling (nearest-neighbour).")
                 
                 niivol = resample_to_output(niivol, voxel_sizes=tmpl_zooms, order=0)
         

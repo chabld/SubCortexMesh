@@ -22,7 +22,7 @@ from functools import partial
 import os
 import re
 import pandas as pd
-import shutil
+import vtk
 
 #####################################################################################
 ########################Whole SubCortexMesh pipeline#################################
@@ -40,7 +40,7 @@ def scm_all(
     dilate_roi: bool = True,
     erode_roi: bool = True,
     dilation_kernel: Sequence[int] = [5,5,5],
-    erosion_kernel: Sequence[int] = [4,4,4],
+    erosion_kernel: Sequence[int] = [5,5,5],
     shape_smooth: int = 15,
     metric: Union[str, Sequence[str]] = ['thickness', 'curvature', 'surfarea'],
     metric_smooth: tuple[int, int, int] = (0, 5, 5),
@@ -119,7 +119,7 @@ def scm_all(
     dilation_kernel : int, sequence
         If dilate_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to first dilate the region's volume, before eroding. Default is [5,5,5].
     erosion_kernel : int, sequence
-        If erode_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to erode the region's volume, after dilating. Default is [4,4,4]. It is slightly smaller than the dilation kernel to guarantee abnormal holes and stray background voxels are gone.
+        If erode_roi is True, the size of the kernel in X, Y, Z directions for the ellipsoid that vtkImageDilateErode3D uses to erode the region's volume, after dilating. Default is [5,5,5]. 
     shape_smooth : int
         The number of iterations of the smoothing procedure (0 will apply no smoothing). The 
         settings are otherwise those of VTK's SmoothDiscreteMarchingCubes.  Default is 15.
@@ -214,18 +214,32 @@ def scm_all(
     #record duration
     start_time = time.perf_counter()
     
-    #making sure sciPy etc. only use evenly available threads per parallel job, then reinitialise at the end
+    #making sure VTK, sciPy etc. only use evenly available threads per parallel job, then reinitialise at the end
     if sub_nthread < 1 or total_nthread < 1:
         raise ValueError("total_nthread and sub_nthread must be at least 1.")
     if sub_nthread > total_nthread: #making sure it can be divided
         raise ValueError("sub_nthread cannot be larger than total_nthread.") 
     nworkers = max(1, min(total_nthread // sub_nthread, len(sub_list))) 
     thread_vars = ("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", "OMP_NUM_THREADS",
-                "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
-    old_env = {k: os.environ.get(k) for k in thread_vars}
-    os.environ.update({k: str(sub_nthread) for k in thread_vars})
+               "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+               "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS",
+               "BLIS_NUM_THREADS", "VTK_SMP_MAX_THREADS")
     if not silent:
         print(f"{total_nthread} CPU threads set: each subject will be assigned {sub_nthread} CPU threads, {nworkers} subject(s) at a time.")
+    
+    #will restore initial environment settings
+    @contextlib.contextmanager
+    def _thread_env(n, names):
+        old = {k: os.environ.get(k) for k in names}
+        os.environ.update({k: str(n) for k in names})
+        try:
+            yield
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
     
     #prepare logs folder
     os.makedirs(f"{outputdir}/logs/", exist_ok=True)
@@ -253,26 +267,20 @@ def scm_all(
                         overwrite=overwrite, silent=silent, 
                         pipeline_steps=pipeline_steps)
         
-        try:
-            #run one subject per worker
-            results = []
-            with ProcessPoolExecutor(max_workers=nworkers,
-                                    mp_context=mp.get_context("spawn")) as executor:
-                futures = {executor.submit(job, s): s for s in sub_list}
-                for fut in tqdm(as_completed(futures), total=len(sub_list),
-                                disable=silent, desc="Processing"):
-                    subid = futures[fut]
-                    try:
-                        res = fut.result()
-                    except Exception as e:  #worker died, not a Python error in the job
-                        res = (subid, f"worker crashed: {type(e).__name__}: {e}")
-                    results.append(res)
-        finally:
-            for k, v in old_env.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
+        #run one subject per worker
+        results = []
+        with _thread_env(sub_nthread, thread_vars), ProcessPoolExecutor(
+                max_workers=nworkers, mp_context=mp.get_context("spawn"),
+                initializer=_limit_vtk, initargs=(sub_nthread,)) as executor:
+            futures = {executor.submit(job, s): s for s in sub_list}
+            for fut in tqdm(as_completed(futures), total=len(sub_list),
+                            disable=silent, desc="Processing"):
+                subid = futures[fut]
+                try:
+                    res = fut.result()
+                except Exception as e:  #worker died, not a Python error in the job
+                    res = (subid, f"worker crashed: {type(e).__name__}: {e}")
+                results.append(res)
         
         failed = [(s, status) for s, status in results if status]
         if failed:
@@ -353,29 +361,25 @@ def scm_all(
         if qc_report_metric_proj is None:
             qc_report_metric_proj=metric[0]
         
-        job=partial(_visual_report_job, outputdir=outputdir, template=template,      qc_report_metric_proj=qc_report_metric_proj, qc_outliers_table=qc_outliers_table,
+        job=partial(_visual_report_job, outputdir=outputdir, 
+                    template=template, 
+                    qc_report_metric_proj=qc_report_metric_proj, qc_outliers_table=qc_outliers_table,
                     qc_outlier_threshold=qc_outlier_threshold, qc_report_cols=qc_report_cols, qc_report_rows=qc_report_rows, qc_report_cmap=qc_report_cmap, cifti_dscalar=cifti_dscalar, sub_list=sub_list, overwrite=overwrite, silent=silent)
         
-        try:
-            #run one subject per worker
-            results = []
-            with ProcessPoolExecutor(max_workers=nworkers,
-                                    mp_context=mp.get_context("spawn")) as executor:
-                futures = {executor.submit(job, s): s for s in sub_list}
-                for fut in tqdm(as_completed(futures), total=len(sub_list),
-                                disable=silent, desc="Processing"):
-                    subid = futures[fut]
-                    try:
-                        res = fut.result()
-                    except Exception as e:  #worker died, not a Python error in the job
-                        res = (subid, f"worker crashed: {type(e).__name__}: {e}")
-                    results.append(res)
-        finally:
-            for k, v in old_env.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
+        #run one subject per worker
+        results = []
+        with _thread_env(sub_nthread, thread_vars), ProcessPoolExecutor(
+                max_workers=nworkers, mp_context=mp.get_context("spawn"),
+                initializer=_limit_vtk, initargs=(sub_nthread,)) as executor:
+            futures = {executor.submit(job, s): s for s in sub_list}
+            for fut in tqdm(as_completed(futures), total=len(sub_list),
+                            disable=silent, desc="Processing"):
+                subid = futures[fut]
+                try:
+                    res = fut.result()
+                except Exception as e:  #worker died, not a Python error in the job
+                    res = (subid, f"worker crashed: {type(e).__name__}: {e}")
+                results.append(res)
         
         failed = [(s, status) for s, status in results if status]
         if failed:
@@ -554,8 +558,13 @@ def _visual_report_job(subid, outputdir, template, qc_report_metric_proj,
         except Exception:
             traceback.print_exc(file=f)
             return (subid, "failed")
-            
-            
+
+#helper to cap vtk thread usage            
+def _limit_vtk(n):
+    vtk.vtkMultiThreader.SetGlobalMaximumNumberOfThreads(n)
+    vtk.vtkMultiThreader.SetGlobalDefaultNumberOfThreads(n)
+    vtk.vtkSMPTools.Initialize(n)
+
 #####################################################################################
 #####################Small function to clear parallel tmp files######################
 
