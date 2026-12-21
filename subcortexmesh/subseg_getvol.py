@@ -214,21 +214,21 @@ def subseg_getvol(
         #Look into segmentation data and pick which match roi index
         niivol = nib.load(segvol)
         
-        #reorient voxel axes to match the template's convention (permute/flip only: no resampling, no registration)
-        ornt = nib.orientations.ornt_transform(nib.io_orientation(niivol.affine), tmpl_ornt)
-        if not np.array_equal(ornt, nib.orientations.ornt_transform(tmpl_ornt, tmpl_ornt)) and not silent:
-            print(f"  => {newsubid}: reorienting {nib.aff2axcodes(niivol.affine)} -> {tmpl_codes}")
-        
-        niivol = niivol.as_reoriented(ornt)
-        
         #resample volume if resample is True and voxel size differs from 1x1x1mm
-        zooms = niivol.header.get_zooms()[:3]
+        zooms = np.array(niivol.header.get_zooms()[:3])
         if not np.allclose(zooms, tmpl_zooms, atol=0.01):
             if resample:
                 if not silent:
                     print(f"  => {newsubid}: voxel size {tuple(round(float(z), 2) for z in zooms)} differs from the {template} template {tuple(round(float(z), 2) for z in tmpl_zooms)}; resampling (nearest-neighbour).")
                 
                 niivol = resample_to_output(niivol, voxel_sizes=tmpl_zooms, order=0)
+        
+        #reorient voxel axes to match the template's convention (permute/flip only: no resampling, no registration)
+        ornt = nib.orientations.ornt_transform(nib.io_orientation(niivol.affine), tmpl_ornt)
+        if not np.array_equal(ornt, nib.orientations.ornt_transform(tmpl_ornt, tmpl_ornt)) and not silent:
+            print(f"  => {newsubid}: reorienting {nib.aff2axcodes(niivol.affine)} -> {tmpl_codes}")
+        
+        niivol = niivol.as_reoriented(ornt)
         
         seg_data = np.asarray(niivol.dataobj)  
         present_indices = set(np.unique(seg_data).astype(int))  #indices actually present
